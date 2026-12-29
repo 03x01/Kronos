@@ -1,0 +1,249 @@
+"""Local SQLite backend. All operations run in a single request transaction."""
+
+import logging
+import re
+import sqlite3
+import uuid
+from contextlib import closing
+from pathlib import Path
+from threading import RLock
+
+from .core import Commands, KronosError
+from .routing import CONCEPTS, FILLER, Recent, canonical, concept
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS memories (
+ drawer_id TEXT PRIMARY KEY, wing TEXT NOT NULL, room TEXT NOT NULL,
+ content TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ successor TEXT REFERENCES memories(drawer_id), reason TEXT, changed TEXT
+);
+CREATE TABLE IF NOT EXISTS generation (id INTEGER PRIMARY KEY CHECK (id=1), version INTEGER NOT NULL);
+INSERT OR IGNORE INTO generation VALUES(1,0);
+CREATE TRIGGER IF NOT EXISTS bump_insert AFTER INSERT ON memories BEGIN UPDATE generation SET version=version+1; END;
+CREATE TRIGGER IF NOT EXISTS bump_change AFTER UPDATE ON memories BEGIN UPDATE generation SET version=version+1; END;
+CREATE TRIGGER IF NOT EXISTS bump_delete AFTER DELETE ON memories BEGIN UPDATE generation SET version=version+1; END;
+CREATE UNIQUE INDEX IF NOT EXISTS no_duplicate ON memories(wing,room,content) WHERE successor IS NULL;
+CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(content, tokenize='porter unicode61');
+CREATE TRIGGER IF NOT EXISTS index_memory AFTER INSERT ON memories BEGIN
+ INSERT INTO terms(rowid,content) VALUES (new.rowid,new.content);
+END;
+"""
+
+
+class Store:
+    def __init__(self, path, model=None, persistent=False):
+        self.cache = Recent()
+        self.reader = None
+        self.gate = RLock()
+        self.vectors = None
+        if model:
+            from .vectors import LocalVectors
+
+            self.vectors = LocalVectors(model)
+        self.path = Path(path).expanduser()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.path, timeout=10)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript(SCHEMA)
+        if persistent:
+            self.reader = sqlite3.connect(
+                self.path, timeout=10, check_same_thread=False
+            )
+            self.reader.row_factory = sqlite3.Row
+
+    def close(self):
+        with self.gate:
+            if self.reader:
+                self.reader.close()
+                self.reader = None
+
+    def run(self, command, wing="", room=""):
+        if not isinstance(command, str) or "\x00" in command:
+            return "Expected a text command without null characters.", True
+        if command.strip().lower().lstrip("/").split()[:1] in (["recall"], ["how"]):
+            with self.gate:
+                if self.reader:
+                    with self.reader as db:
+                        db.execute("BEGIN")
+                        return Request(db, self).kronos_command(
+                            dict(command=command, wing=wing, room=room)
+                        )
+        with closing(sqlite3.connect(self.path, timeout=10)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute(
+                "BEGIN IMMEDIATE"
+                if command.strip().lower().lstrip("/").split()[:1]
+                in (["remember"], ["teach"], ["correct"], ["revise"])
+                else "BEGIN"
+            )
+            try:
+                text, error = Request(db, self).kronos_command(
+                    dict(command=command, wing=wing, room=room)
+                )
+                if not error:
+                    db.commit()
+                return text, error
+            except KronosError as exc:
+                return str(exc), True
+
+
+class Request(Commands):
+    def __init__(self, db, store):
+        self.store = store
+        self.db = db
+
+    @staticmethod
+    def drawer_arg(value):
+        return value if re.fullmatch("drawer_[a-f0-9]{32}", value) else None
+
+    def kronos_save(self, args):
+        key = "drawer_" + uuid.uuid4().hex
+        values = (key, args["wing"], args["room"], args["content"])
+        try:
+            self.db.execute(
+                "INSERT INTO memories(drawer_id,wing,room,content) VALUES (?,?,?,?)",
+                values,
+            )
+        except sqlite3.IntegrityError:
+            return "Not saved: identical active memory in this room.", False
+        return "Saved as " + key, False
+
+    def revise(self, old, row, content, reason):
+        # The write transaction already holds SQLite's reserved lock. Do not
+        # insert a replacement until we have checked the caller's expected ID.
+        key = "drawer_" + uuid.uuid4().hex
+        try:
+            self.db.execute(
+                "INSERT INTO memories(drawer_id,wing,room,content) VALUES (?,?,?,?)",
+                (key, row["wing"], row["room"], content),
+            )
+        except sqlite3.IntegrityError:
+            return (
+                "An identical current record exists. Check history before linking.",
+                True,
+            )
+        self.kronos_supersede(dict(old_id=old, new_id=key, reason=reason))
+        return "Revised as " + key, False
+
+    def kronos_supersede(self, args):
+        self.db.execute(
+            """UPDATE memories SET successor=?, reason=?, changed=CURRENT_TIMESTAMP
+                           WHERE drawer_id=? AND successor IS NULL""",
+            (args["new_id"], args["reason"], args["old_id"]),
+        )
+        return "Correction recorded. Earlier content retained.", False
+
+    def kronos_status(self, args):
+        total, active = self.db.execute(
+            "SELECT count(*),count(*) FILTER(WHERE successor IS NULL) FROM memories"
+        ).fetchone()
+        return (
+            f"Kronos · developed by sigh · {active} current memories, {total - active} replaced.",
+            False,
+        )
+
+    @staticmethod
+    def scope(args):
+        return (
+            " AND (:wing='' OR wing=:wing) AND (:room='' OR room=:room)",
+            dict(wing=args.get("wing", ""), room=args.get("room", "")),
+        )
+
+    def get_memory(self, key):
+        row = self.db.execute(
+            "SELECT * FROM memories WHERE drawer_id=?", (key,)
+        ).fetchone()
+        if not row:
+            return {}
+        return dict(row)
+
+    def kronos_context(self, args):
+        terms = re.findall(r"\w+", args["task"])[:32]
+        if not terms:
+            return "Enter searchable words.", True
+        scope, params = self.scope(args)
+        sql = (
+            """SELECT drawer_id,wing,room,memories.content FROM terms JOIN memories
+            ON terms.rowid=memories.rowid WHERE terms MATCH :q AND successor IS NULL"""
+            + scope
+        )
+        generation = self.db.execute("SELECT version FROM generation").fetchone()[0]
+        code = concept(args["task"])
+        key = (
+            generation,
+            params["wing"],
+            params["room"],
+            code or args["task"],
+        )
+        cached = self.store.cache.get(key)
+        if cached is not None:
+            return cached, False
+
+        def lookup(phrases):
+            expr = " OR ".join('"' + p + '"' for p in phrases)
+            return self.db.execute(
+                sql + " ORDER BY bm25(terms),memories.rowid DESC LIMIT 20",
+                dict(params, q=expr),
+            ).fetchall()
+
+        rows = lookup(CONCEPTS[code]) if code else []
+        concept_hit = bool(rows)
+        informative = (
+            set(canonical(args["task"]).split())
+            - FILLER
+            - set(
+                "at in by of from with as into under over through about and or a an the".split()
+            )
+        )
+        if not rows:
+            # Do not let a shared article crowd real matches out of the FTS limit.
+            meaningful = [term for term in terms if term.casefold() in informative]
+            rows = lookup(meaningful or terms)
+        vector_hit = False
+        if (
+            self.store.vectors
+            and not concept_hit
+            and (
+                not rows
+                or not any(
+                    informative.intersection(canonical(r[3]).split()) for r in rows[:5]
+                )
+            )
+        ):
+            try:
+                nearby = self.store.vectors.search(
+                    args["task"], self.db, scope, params, generation
+                )
+                if nearby:
+                    rows = nearby
+                    vector_hit = True
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                logging.warning(
+                    "Kronos semantic lookup unavailable (%s), using text search",
+                    type(exc).__name__,
+                )
+                key = None
+        hits = [
+            dict(
+                id=r[0],
+                wing=r[1],
+                room=r[2],
+                text=r[3],
+                score=1 / (1 + i * 0.1),
+                old=False,
+            )
+            for i, r in enumerate(rows)
+        ]
+        ranked = (
+            hits if vector_hit or concept_hit else self.hybrid_hits(args["task"], hits)
+        )
+        lines = [
+            f"{h['wing']}/{h['room']} {h['id']}\n{h['text'][:1200]}"
+            for h in ranked[:5]
+            if not h["old"]
+        ]
+        result = "\n\n".join(lines) or "No matching memories."
+        if key and lines and (not code or concept_hit):
+            self.store.cache.put(key, result)
+        return result, False
