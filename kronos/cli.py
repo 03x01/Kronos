@@ -8,6 +8,8 @@ import threading
 import tomllib
 from pathlib import Path
 
+from .accounts import add_storage, open_storage
+
 
 def remote(config, args):
     entry = tomllib.loads(config.read_text(encoding="utf-8"))["mcp_servers"][
@@ -46,7 +48,7 @@ def remote(config, args):
                 dict(
                     protocolVersion="2025-06-18",
                     capabilities={},
-                    clientInfo=dict(name="Kronos CLI", version="0.2.1"),
+                    clientInfo=dict(name="Kronos CLI", version="0.3.0"),
                 ),
                 1,
             )
@@ -83,6 +85,7 @@ def main():
     p.add_argument("--room", default="")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--db", type=Path)
+    add_storage(p, source)
     source.add_argument(
         "--config", type=Path, help="Trusted TOML with a configured stdio MCP server"
     )
@@ -90,14 +93,17 @@ def main():
     p.add_argument("command", nargs="?", default="help")
     p.add_argument("--model", type=Path)
     args = p.parse_args()
+    bound = open_storage(p, args)
     if args.config:
         text, error = remote(args.config, args)
     else:
         from .store import Store
 
-        text, error = Store(args.db, model=args.model).run(
-            args.command, args.wing, args.room
-        )
+        store = bound or Store(args.db, model=args.model)
+        try:
+            text, error = store.run(args.command, args.wing, args.room)
+        finally:
+            store.close()
     print(text)
     return int(bool(error))
 

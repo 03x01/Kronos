@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My memories · Kronos</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10151a;color:#faf4e5;font:15px/1.5 system-ui}
+main{max-width:1050px;margin:auto;padding:4vw}header,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #384149;padding-bottom:18px}
+b{letter-spacing:.2em;color:#eac687;font: bold 20px Georgia;letter-spacing:.2em}h1,h2{font:normal 34px Georgia;margin:14px 0}
+h2{font-size:24px;overflow-wrap:anywhere}small,summary,#stats{color:#bcc8d1}
+button,input,textarea{font:inherit;background:#1b252d;color:inherit;border:1px solid #44505b;border-radius:8px;padding:8px 12px}
+button{cursor:pointer}button:hover,button[aria-pressed=true]{border-color:#eac687;color:#eac687;background:#30291e}
+.grid{display:grid;grid-template-columns:minmax(180px,26%) 1fr;gap:30px;margin-top:24px}
+nav button{display:block;width:100%;text-align:left;margin:8px 0 16px;overflow-wrap:anywhere}
+meter{width:100%;display:block;accent-color:#eac687}article,dialog{background:#192127;color:inherit;border:1px solid #32404a;border-radius:12px;padding:18px;margin:12px 0}
+article p{white-space:pre-wrap;overflow-wrap:anywhere}h3{margin:5px 0;overflow-wrap:anywhere}
+section{min-width:0}.danger,#error{color:#ffafa9}dialog{width:min(94%,480px);margin:auto}dialog::backdrop{background:#0009}
+input,textarea{display:block;width:100%;margin:6px 0 16px}textarea{min-height:140px}summary{cursor:pointer}
+@media(max-width:640px){.grid{display:block}nav{max-height:210px;overflow:auto}}
+</style>
+<main>
+<header><b>KRONOS</b><button id="refresh">Refresh</button></header>
+<h1>My memories</h1><div id="stats" aria-live="polite">Loading…</div>
+<p id="error" role="alert"></p>
+<div class="grid"><nav aria-label="Projects"></nav><section><h2 id="heading"></h2>
+<div id="actions" class="row"></div><div id="records"></div></section></div>
+<dialog><form><h2 id="title"></h2><p id="note"></p><div id="fields"></div><p id="warning" role="alert"></p>
+<div class="row"><button type="button" id="cancel">Cancel</button><button id="apply">Save</button></div></form></dialog>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+let state,project,busy=false;
+function add(parent,tag,text){
+ const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;
+}
+function button(parent,label,click){
+ const b=add(parent,'button',label);b.type='button';b.onclick=click;return b;
+}
+function edit(action,item){
+ const del=action==='delete',rename=action==='rename',d=$('dialog');
+ const data={action,project,revision:state.revision};
+ $('#fields').replaceChildren();$('#warning').textContent='';
+ $('#title').textContent=del?'Delete '+project+'?':rename?'Rename '+project:'Revise memory';
+ $('#note').textContent=del?'This removes all memories and revision history in this project. This cannot be undone here.':rename?'All rooms and revision history move together.':'The previous version stays in history.';
+ function field(name,label,value,min,max){
+   const l=add($('#fields'),'label',label),i=add(l,name==='body'?'textarea':'input','');
+   i.name=name;i.value=value;i.required=true;i.minLength=min;i.maxLength=max;
+ }
+ if(del) field('confirm','Type '+project+' to confirm','',1,60);
+ else if(rename) field('name','New project name',project,1,60);
+ else {data.id=item.id;field('body','Memory',item.content.split('\n').slice(1).join('\n'),10,4000);field('reason','Reason for change','',3,120)}
+ $('#apply').textContent=del?'Delete project':'Save changes';$('#apply').className=del?'danger':'';
+ $('form').onsubmit=e=>{e.preventDefault();load({...data,...Object.fromEntries(new FormData(e.target))})};
+ d.showModal();
+}
+function render(){
+ const groups=new Map();
+ for(const r of state.records){if(!groups.has(r.project))groups.set(r.project,[]);groups.get(r.project).push(r)}
+ const count=state.records.filter(r=>!r.successor).length;
+ $('#stats').textContent=groups.size+' projects · '+count+' current memories · '+(state.records.length-count)+' earlier versions';
+ for(const id of ['nav','#actions','#records'])$(id).replaceChildren();
+ if(!groups.has(project))project=groups.keys().next().value;
+ $('#heading').textContent=project||'No projects yet';
+ if(!project){add($('#records'),'p','Memories saved by your connected agents will appear here.');return}
+ add($('nav'),'small','PROJECTS');
+ for(const [name,rows] of groups){
+   const n=rows.filter(r=>!r.successor).length;
+   const b=button($('nav'),name+' · '+n,()=>{project=name;render()});
+   b.setAttribute('aria-pressed',name===project);
+   const m=add(b,'meter','');m.max=Math.max(1,count);m.value=n;
+ }
+ button($('#actions'),'Rename project',()=>edit('rename'));
+ button($('#actions'),'Delete project',()=>edit('delete')).className='danger';
+ function card(r,parent){
+  const a=add(parent,'article',''),lines=r.content.split('\n');
+  add(a,'small',r.room+' · '+r.created+' UTC');add(a,'h3',lines.shift());add(a,'p',lines.join('\n'));
+  if(r.successor)add(a,'small','Replaced · '+r.reason);
+  else button(a,'Edit memory',()=>edit('revise',r));
+ }
+ const rows=groups.get(project);
+ rows.filter(r=>!r.successor).forEach(r=>card(r,$('#records')));
+ const old=rows.filter(r=>r.successor);
+ if(old.length){const d=add($('#records'),'details','');add(d,'summary','Earlier versions ('+old.length+')');old.forEach(r=>card(r,d))}
+}
+async function load(data){
+ if(busy)return;busy=true;$('#apply').disabled=true;$('#error').textContent='';
+ try{
+  const res=await fetch('./data',data?{method:'POST',headers:{'Content-Type':'application/json','X-Kronos-Panel':'1'},body:JSON.stringify(data)}:{cache:'no-store'});
+  const result=await res.json();
+  if(!res.ok)throw Error(result.error||'Request refused. Refresh to check your session.');
+  state=result;if(data?.action==='rename')project=data.name;
+  $('dialog').close();render();
+ }catch(e){$('dialog').close();state=null;project=null;for(const s of ['nav','#actions','#records','#heading','#stats'])$(s).replaceChildren();$('#error').textContent=e.message}
+ finally{busy=false;$('#apply').disabled=false}
+}
+window.addEventListener('pagehide',()=>{
+ $('dialog').close();state=null;project=null;
+ for(const s of ['nav','#actions','#records','#heading','#stats','#fields','#title','#note'])$(s).replaceChildren();
+});
+window.addEventListener('pageshow',e=>{if(e.persisted)load()});
+$('#cancel').onclick=()=>$('dialog').close();$('#refresh').onclick=()=>load();load();
+</script></html>

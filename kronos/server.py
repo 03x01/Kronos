@@ -4,18 +4,23 @@ import argparse
 
 from mcp.server.fastmcp import FastMCP
 
+from .accounts import add_storage, open_storage
 from .policy import guidance
 from .store import Store
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--db", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--db")
+    add_storage(parser, source)
     parser.add_argument("--read-only", action="store_true")
     parser.add_argument("--policy", choices=["guided", "custom"], default="guided")
     parser.add_argument("--model", help="Local MiniLM ONNX directory")
     opts = parser.parse_args()
-    store = Store(opts.db, model=opts.model, persistent=True)
+    store = open_storage(parser, opts) or Store(
+        opts.db, model=opts.model, persistent=True
+    )
     server = FastMCP("Kronos", instructions=guidance(opts.policy, opts.read_only))
 
     @server.tool()
