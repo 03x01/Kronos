@@ -1,4 +1,4 @@
-![Kronos — a winged Titan holding a scythe beneath three stars](Kronos.png)
+<p align="center"><img src="Saturn.png" width="25.5%" alt="Detail after Goya, with the graphic area softened"><img src="Kronos.png" width="57.6%" alt="Kronos, winged Titan with a scythe"><img src="Pottery.png" width="16.3%" alt="Kronos in black-figure pottery style"></p>
 
 # Kronos · Shared memory for AI agents
 
@@ -16,7 +16,7 @@ These are separate synthetic checks. [See the workloads and timings below.](#ben
 
 ## Why Kronos?
 
-The name comes from the towering Cronos in *God of War* and his mythological namesake, [Kronos, king of the Titans](https://www.theoi.com/Titan/TitanKronos.html). The idea behind the project is much smaller. Give agents a shared place to keep what matters when a conversation ends. The banner is an original AI-generated interpretation of the Titan.
+The name comes from the towering Cronos in *God of War* and his mythological namesake, [Kronos, king of the Titans](https://www.theoi.com/Titan/TitanKronos.html). The idea behind the project is much smaller. Give agents a shared place to keep what matters when a conversation ends. The central painting is AI-generated. A softened detail after Goya and a black-figure illustration flank it.
 
 ## What runs on your machine?
 
