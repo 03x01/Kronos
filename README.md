@@ -1,4 +1,4 @@
-<p align="center"><img src="Saturn.png" width="25.5%" alt="Detail after Goya, with the graphic area softened"><img src="Kronos.png?v=0.2.1" width="57.6%" alt="Kronos, winged Titan with a scythe"><img src="Pottery.png" width="16.3%" alt="Kronos in black-figure pottery style"></p>
+<p align="center"><img src="Saturn.png" width="25.5%" alt="Detail after Goya, with the graphic area softened"><img src="https://raw.githubusercontent.com/03x01/Kronos/10b262d8332ea5929c95b70ae59d48dac787a431/Kronos.png" width="57.6%" alt="Kronos, winged Titan with a scythe"><img src="Pottery.png" width="16.3%" alt="Kronos in black-figure pottery style"></p>
 
 # Kronos · Shared memory for AI agents
 
