@@ -2,9 +2,9 @@
 
 # Kronos · Shared memory for AI agents
 
-**Developed by sigh**  ·  `v0.2.1`  ·  `Python 3.11+`  ·  `SQLite FTS5`  ·  `MCP over stdio`
+**Developed by sigh**  ·  `v0.3.0`  ·  `Python 3.11+`  ·  `SQLite FTS5`  ·  `MCP over stdio`
 
-[Quick start](#quick-start) · [Connect agents](#connect-agents) · [Agent rules](AGENT_RULES.md) · [Benchmarks](#benchmarks) · **[One-page report ↗](Kronos.pdf)**
+[Quick start](#quick-start) · [Accounts & panel](#multiple-users-and-applications) · [Connect agents](#connect-agents) · [Agent rules](AGENT_RULES.md) · [Benchmarks](#benchmarks) · **[One-page report ↗](Kronos.pdf)**
 
 One agent learns when backups run. A second asks about the snapshot schedule. A third corrects the time. Kronos lets all three work from the same local database, keeps the earlier answer in history, and rejects edits based on a superseded record.
 
@@ -24,7 +24,7 @@ The name comes from the towering Cronos in *God of War* and his mythological nam
 
 | Setup | Direct requirements | Measured disk footprint |
 | --- | --- | --- |
-| CLI from source | Python 3.11+ with SQLite FTS5 | **32.3 KiB** of package Python source |
+| CLI from source | Python 3.11+ with SQLite FTS5 | **42.2 KiB** of package Python source plus **6.5 KiB** panel HTML |
 | Local storage | Python's bundled `sqlite3` | **40 KiB** empty, **388 KiB** with 1,024 short sample facts |
 | MCP server | `mcp>=1.27,<2` | Depends on Python environment and installed dependencies |
 | Optional semantic search | `numpy>=1.26`, `onnxruntime>=1.20`, `tokenizers>=0.20`, `usearch>=2.19,<3` | **86.9 MiB** for MiniLM ONNX weights and tokenizer |
@@ -44,6 +44,69 @@ python -m kronos.cli --db demo.sqlite --wing lab "how backup check"
 ```
 
 Use an absolute path outside the source tree for long-lived data. Back up with SQLite's backup API. Keep the database on the machine running the server.
+
+## Multiple users and applications
+
+**New in 0.3.0** · One account, one SQLite file per application. The existing `--db` workflow stays unchanged.
+
+| Memory space | Trusted host API | Who gets the connection? |
+| --- | --- | --- |
+| Account | `hub.account(subject)` | Agents for one signed-in user |
+| Harness | `hub.harness()` | Internal service jobs |
+| Owner | `hub.owner()` | The operator's private assistant |
+
+An account named `owner` still gets an ordinary account database. Each connection has its own search cache and optional vector indexes. An unfiltered recall searches only that database. **Wings organize projects within a database. They do not authorize access.**
+
+### Bind the authenticated session
+
+The harness signs users in. Take an immutable, non-recycled subject ID from its verified session. Namespace IDs by issuer if you accept more than one identity provider. Use a different app ID for each deployment sharing a root.
+
+```python
+from contextlib import closing
+from kronos.accounts import MemoryHub
+
+hub = MemoryHub("/srv/private/kronos", "workbench")
+
+def recall_for_session(session, project, question):
+    # The harness has already authenticated this session.
+    with closing(hub.account(session.subject)) as memory:
+        return memory.run("recall " + question, wing=project)
+```
+
+For MCP, the host launches a dedicated process per account. Pass the verified subject as a separate argument, never as shell input. Use opaque internal IDs because launch arguments can appear in process listings.
+
+```sh
+python -m kronos.server --root /srv/private/kronos --app workbench --account user_72
+```
+
+Replace `--account user_72` with `--harness` or `--owner` **only in trusted internal launchers**. Add `--read-only` for a search-only MCP client. Do not share a process across principals. End its session on logout. The tool accepts only `command`, `wing` and `room`. Never give users or model-generated commands control over the launcher, root, file paths or scope. Keep account IDs stable. Changing one opens a separate database.
+
+### Embed the My memories panel
+
+Mount this WSGI application at **`/memory/`** (including the trailing slash) behind your existing login middleware. The mount must strip the prefix so the application receives `/` and `/data`. Adapt the session lookup to your framework. The example expects a server-populated environment value that is absent for anonymous users.
+
+```python
+from kronos.panel import account_panel
+
+panel = account_panel(
+    hub,
+    current_account=lambda environ: environ.get("myapp.verified_subject"),
+    origin="https://app.example.org",
+)
+```
+
+Link to `/memory/` or embed it on the same origin. Use a fixed origin, HTTPS and secure session cookies. Keep CORS disabled. Revalidate the session on every request and unload the panel when the account changes. Never source the subject from a browser header, URL parameter, form field or prompt.
+
+- **Browse** project counts, current facts, procedures and earlier versions. The panel loads one account's full history at a time and suits small collections.
+- **Edit** a memory with a reason. The old version stays in history.
+- **Rename** one project, including all rooms and history. Occupied names are rejected.
+- **Delete** by typing the exact project name. This removes that project's current records, history and text index entries. It does not erase backups or guarantee forensic deletion.
+- **Refresh** after a competing edit. An account-specific revision check blocks stale forms, including forms from another login.
+
+> [!IMPORTANT]
+> The panel is optional and enables writes. Do not mount it for read-only users. The host must enforce login, authorization, quotas and session lifetime. Keep the storage root outside public folders, accessible only to the service account. SQLite files are plaintext. Anyone with host-level file access, including an administrator, can read them. Users running arbitrary code need separate OS permissions or sandboxes. The owner space has no automatic access to user histories.
+
+[Account implementation](kronos/accounts.py) · [Panel adapter](kronos/panel.py) · [Isolation tests](tests/test_accounts.py) · [OWASP multi-tenant guidance](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html)
 
 ## Recommended setup for agent teams
 
@@ -109,7 +172,9 @@ For an existing MCP entry append `"--model", "/path/to/minilm"` to its argument 
 
 ## Benchmarks
 
-**[View the PDF charts](Kronos.pdf)** · [Project isolation](benchmark_scale.py) · [Hybrid retrieval](benchmark_hybrid.py) · [Smoke test](benchmark.py)
+**[View the 0.2.1 PDF charts](Kronos.pdf)** · [Project isolation](benchmark_scale.py) · [Hybrid retrieval](benchmark_hybrid.py) · [Smoke test](benchmark.py)
+
+**0.3.0 regression check** · The standalone scale test returned 1,024 correct first matches, zero wrong-project results and 64 of 64 fresh edits. This measures retrieval within one database. The separate [account tests](tests/test_accounts.py) cover isolation. The speed comparisons below are from earlier releases.
 
 ### Where the speed comes from
 
