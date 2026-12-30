@@ -101,7 +101,7 @@ class ChatTests(unittest.TestCase):
         text, err = store.run(f"revise {old} | renamed | My boat is called Tern.", "a")
         self.assertFalse(err)
         self.assertIn("history " + old, text)
-        self.assertRegex(text.split()[-1], r"^drawer_[0-9a-f]{32}$")
+        self.assertRegex(text.split()[-1], r"^memory_[0-9a-f]{32}$")
         self.assertNotIn("Petrel", store.run("recall boat called", "a")[0])
         history, _ = store.run("history " + old, "a")
         self.assertIn("AI reply: Petrel is a lovely name.", history)
@@ -149,7 +149,7 @@ class ChatTests(unittest.TestCase):
             with self.assertLogs(level="WARNING"):
                 store.run("recall blindquery", "a")
             text, _ = store.run("recall blindquery", "a")
-            found = re.findall(r"a/facts (drawer_\w+)", text)
+            found = re.findall(r"a/facts (memory_\w+)", text)
             self.assertEqual((len(found), len(set(found))), (5, 5))
             old = found[0]
             store.run(f"revise {old} | wrong year | Nothing grows here now.", "a")
@@ -171,14 +171,14 @@ class ChatTests(unittest.TestCase):
         ]
         with store.reader as db:
             db.executemany(
-                "INSERT INTO memories(drawer_id,wing,room,content,created) VALUES (?,'a','facts',?,?)",
-                [(f"drawer_{i:032x}", *row) for i, row in enumerate(rows)],
+                "INSERT INTO memories(memory_id,project,topic,content,created) VALUES (?,'a','facts',?,?)",
+                [(f"memory_{i:032x}", *row) for i, row in enumerate(rows)],
             )
 
         def order(question):
             text, _ = store.run("recall " + question, "a")
             self.assertNotIn("ago", text)
-            return [int(n) for n in re.findall(r"a/facts drawer_0+(\d)\n", text)]
+            return [int(n) for n in re.findall(r"a/facts memory_0+(\d)\n", text)]
 
         # The remark never says "kitchen", "appliance" or "buy". Its date lifts it
         # over a loose match, but not over one that fits in both words and meaning.

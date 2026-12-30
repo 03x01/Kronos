@@ -23,9 +23,9 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
                     await client.initialize()
                     return client
 
-                async def run(agent, command, wing="support", error=False):
+                async def run(agent, command, project="support", error=False):
                     reply = await agent.call_tool(
-                        "kronos_command", {"command": command, "wing": wing}
+                        "kronos_command", {"command": command, "project": project}
                     )
                     self.assertEqual(reply.isError, error)
                     return reply.content[0].text
@@ -74,12 +74,12 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
                     saved = await c.call_tool(
                         "kronos_command",
                         {
-                            "wing": "demo",
+                            "project": "demo",
                             "command": "teach Weather | Review the local rain report.",
                         },
                     )
                     self.assertEqual(saved.isError, readonly)
                     got = await c.call_tool(
-                        "kronos_command", {"wing": "demo", "command": "how Weather"}
+                        "kronos_command", {"project": "demo", "command": "how Weather"}
                     )
                     self.assertIn("rain report", got.content[0].text)

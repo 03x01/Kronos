@@ -101,7 +101,7 @@ class HonestTests(unittest.TestCase):
     def test_verdict_never_changes_ids_or_order(self):
         for i in range(6):
             self.write(f"remember Policy {i} | Office plant policy number {i} applies.")
-        ids = lambda text: re.findall(r"^demo/facts (drawer_[0-9a-f]{32})$", text, re.M)
+        ids = lambda text: re.findall(r"^demo/facts (memory_[0-9a-f]{32})$", text, re.M)
         plain = ids(self.ask("policy"))
         self.store.vectors = Mock()
         self.store.vectors.search.return_value = []
@@ -125,8 +125,8 @@ class HonestTests(unittest.TestCase):
 
     def test_title_lookup_uses_the_index(self):
         plan = self.store.reader.execute(
-            """EXPLAIN QUERY PLAN SELECT drawer_id FROM memories WHERE wing='a' AND
-            room='b' AND content>='t' AND content<'u' AND successor IS NULL AND rowid>0
+            """EXPLAIN QUERY PLAN SELECT memory_id FROM memories WHERE project='a' AND
+            topic='b' AND content>='t' AND content<'u' AND successor IS NULL AND rowid>0
             ORDER BY rowid DESC LIMIT 1"""
         ).fetchall()
         self.assertIn("no_duplicate", " ".join(r[3] for r in plan))

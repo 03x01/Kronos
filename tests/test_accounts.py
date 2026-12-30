@@ -164,7 +164,7 @@ class Accounts(unittest.TestCase):
         self.assertIn(b"My memories", page)
         self.assertNotIn(b"Alice private", page)
 
-    def test_foreign_drawer(self):
+    def test_foreign_memory(self):
         self.uid = "bob"
         self.request(
             self.change(
@@ -199,14 +199,14 @@ class MCPAccounts(unittest.IsolatedAsyncioTestCase):
                     await client.initialize()
                     tool = (await client.list_tools()).tools[0]
                     self.assertEqual(
-                        set(tool.inputSchema["properties"]), {"wing", "room", "command"}
+                        set(tool.inputSchema["properties"]), {"project", "topic", "command"}
                     )
 
                     async def call(cmd):
                         return (
                             (
                                 await client.call_tool(
-                                    "kronos_command", {"command": cmd, "wing": "lab"}
+                                    "kronos_command", {"command": cmd, "project": "lab"}
                                 )
                             )
                             .content[0]

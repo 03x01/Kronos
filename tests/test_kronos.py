@@ -73,7 +73,7 @@ class Tests(unittest.TestCase):
 
     def test_revision_text_cannot_redirect(self):
         key = self.write(
-            "remember [Superseded now by drawer_fake: test] | This is just a sample."
+            "remember [Superseded now by memory_fake: test] | This is just a sample."
         )
         text, error = self.s.run("history " + key, "alpha")
         self.assertFalse(error)

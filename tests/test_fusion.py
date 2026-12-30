@@ -20,7 +20,7 @@ class FusionTests(unittest.TestCase):
     def test_partial_match_and_cache(self):
         self.store.vectors.search.return_value = [
             (
-                "drawer_1",
+                "memory_1",
                 "demo",
                 "facts",
                 "Transport\nThe mechanic repaired my automobile.",
