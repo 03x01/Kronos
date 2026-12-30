@@ -15,9 +15,9 @@ from .when import closeness, window, without_date
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS memories (
- drawer_id TEXT PRIMARY KEY, wing TEXT NOT NULL, room TEXT NOT NULL,
+ memory_id TEXT PRIMARY KEY, project TEXT NOT NULL, topic TEXT NOT NULL,
  content TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- successor TEXT REFERENCES memories(drawer_id), reason TEXT, changed TEXT,
+ successor TEXT REFERENCES memories(memory_id), reason TEXT, changed TEXT,
  reply TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS generation (id INTEGER PRIMARY KEY CHECK (id=1), version INTEGER NOT NULL);
@@ -25,7 +25,7 @@ INSERT OR IGNORE INTO generation VALUES(1,0);
 CREATE TRIGGER IF NOT EXISTS bump_insert AFTER INSERT ON memories BEGIN UPDATE generation SET version=version+1; END;
 CREATE TRIGGER IF NOT EXISTS bump_change AFTER UPDATE ON memories BEGIN UPDATE generation SET version=version+1; END;
 CREATE TRIGGER IF NOT EXISTS bump_delete AFTER DELETE ON memories BEGIN UPDATE generation SET version=version+1; END;
-CREATE UNIQUE INDEX IF NOT EXISTS no_duplicate ON memories(wing,room,content) WHERE successor IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS no_duplicate ON memories(project,topic,content) WHERE successor IS NULL;
 """
 TERMS = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(content, reply, tokenize='porter unicode61')",
@@ -33,6 +33,8 @@ TERMS = (
  INSERT INTO terms(rowid,content,reply) VALUES (new.rowid,new.content,new.reply);
 END""",
 )
+# Column names in a database from before 0.5. Renaming them keeps every row and ID.
+BEFORE_0_5 = {"drawer_id": "memory_id", "wing": "project", "room": "topic"}
 # How much each signal counts, relative to the strongest word match.
 REPLY = 0.3  # words found only in an AI reply
 MEANING = 1.5
@@ -40,9 +42,12 @@ DATE = 1.0
 
 
 def prepare(db):
-    """Create the tables, or add the reply column to a database from before 0.4."""
+    """Create the tables, or bring a database from an earlier version up to date."""
     db.execute("BEGIN IMMEDIATE")
     columns = {row[1] for row in db.execute("PRAGMA table_info(memories)")}
+    for old, new in BEFORE_0_5.items():
+        if old in columns:  # SQLite updates indexes and references as well
+            db.execute(f"ALTER TABLE memories RENAME COLUMN {old} TO {new}")
     if columns and "reply" not in columns:
         db.execute("ALTER TABLE memories ADD COLUMN reply TEXT NOT NULL DEFAULT ''")
         db.execute("DROP TRIGGER IF EXISTS index_memory")
@@ -143,7 +148,7 @@ class Store:
                 self.reader.close()
                 self.reader = None
 
-    def run(self, command, wing="", room=""):
+    def run(self, command, project="", topic=""):
         if not isinstance(command, str) or "\x00" in command:
             return "Expected a text command without null characters.", True
         if command.strip().lower().lstrip("/").split()[:1] in (["recall"], ["how"]):
@@ -152,7 +157,7 @@ class Store:
                     with self.reader as db:
                         db.execute("BEGIN")
                         return Request(db, self).kronos_command(
-                            {"command": command, "wing": wing, "room": room}
+                            {"command": command, "project": project, "topic": topic}
                         )
         with closing(sqlite3.connect(self.path, timeout=10)) as db:
             db.row_factory = sqlite3.Row
@@ -165,7 +170,7 @@ class Store:
             )
             try:
                 text, error = Request(db, self).kronos_command(
-                    {"command": command, "wing": wing, "room": room}
+                    {"command": command, "project": project, "topic": topic}
                 )
                 if not error:
                     db.commit()
@@ -180,26 +185,27 @@ class Request(Commands):
         self.db = db
 
     @staticmethod
-    def drawer_arg(value):
-        return value if re.fullmatch("drawer_[a-f0-9]{32}", value) else None
+    def exact_id(value):
+        # A memory saved before 0.5 keeps the ID it was given, whatever its prefix.
+        return value if re.fullmatch("[a-z]+_[a-f0-9]{32}", value) else None
 
     def kronos_save(self, args):
-        key = "drawer_" + uuid.uuid4().hex
-        earlier = self.same_title(args["wing"], args["room"], args["content"])
+        key = "memory_" + uuid.uuid4().hex
+        earlier = self.same_title(args["project"], args["topic"], args["content"])
         values = (
             key,
-            args["wing"],
-            args["room"],
+            args["project"],
+            args["topic"],
             args["content"],
             args.get("reply", ""),
         )
         try:
             self.db.execute(
-                "INSERT INTO memories(drawer_id,wing,room,content,reply) VALUES (?,?,?,?,?)",
+                "INSERT INTO memories(memory_id,project,topic,content,reply) VALUES (?,?,?,?,?)",
                 values,
             )
         except sqlite3.IntegrityError:
-            return "Not saved: identical active memory in this room.", False
+            return "Not saved: identical active memory in this topic.", False
         # The new ID stays the last word of the reply for callers that read it there.
         note = (
             f"{earlier} is current under the same title. If this replaces it, use "
@@ -209,23 +215,23 @@ class Request(Commands):
         )
         return note + "Saved as " + key, False
 
-    def same_title(self, wing, room, content, after=0):
-        """Newest current memory with this title in the room, saved after a given row."""
+    def same_title(self, project, topic, content, after=0):
+        """Newest current memory with this title in the topic, saved after a given row."""
         title = content.partition("\n")[0]
         # The bounds hold exactly the texts that start with title and a line break,
-        # so SQLite can answer from the (wing, room, content) index.
+        # so SQLite can answer from the (project, topic, content) index.
         row = self.db.execute(
-            """SELECT drawer_id FROM memories WHERE wing=? AND room=? AND content>=?
+            """SELECT memory_id FROM memories WHERE project=? AND topic=? AND content>=?
             AND content<? AND successor IS NULL AND rowid>? ORDER BY rowid DESC LIMIT 1""",
-            (wing, room, title + "\n", title + "\x0b", after),
+            (project, topic, title + "\n", title + "\x0b", after),
         ).fetchone()
         return row[0] if row else None
 
     def newer_note(self, hit):
         row = self.db.execute(
-            "SELECT rowid FROM memories WHERE drawer_id=?", (hit["id"],)
+            "SELECT rowid FROM memories WHERE memory_id=?", (hit["id"],)
         ).fetchone()
-        newer = row and self.same_title(hit["wing"], hit["room"], hit["text"], row[0])
+        newer = row and self.same_title(hit["project"], hit["topic"], hit["text"], row[0])
         return (
             f"OLDER NOTE: {newer} is newer under the same title. Where they differ, "
             "trust the newer one.\n"
@@ -236,11 +242,11 @@ class Request(Commands):
     def revise(self, old, row, content, reason):
         # The write transaction already holds SQLite's reserved lock. Do not
         # insert a replacement until we have checked the caller's expected ID.
-        key = "drawer_" + uuid.uuid4().hex
+        key = "memory_" + uuid.uuid4().hex
         try:
             self.db.execute(
-                "INSERT INTO memories(drawer_id,wing,room,content) VALUES (?,?,?,?)",
-                (key, row["wing"], row["room"], content),
+                "INSERT INTO memories(memory_id,project,topic,content) VALUES (?,?,?,?)",
+                (key, row["project"], row["topic"], content),
             )
         except sqlite3.IntegrityError:
             return (
@@ -259,7 +265,7 @@ class Request(Commands):
     def kronos_supersede(self, args):
         self.db.execute(
             """UPDATE memories SET successor=?, reason=?, changed=CURRENT_TIMESTAMP
-                           WHERE drawer_id=? AND successor IS NULL""",
+                           WHERE memory_id=? AND successor IS NULL""",
             (args["new_id"], args["reason"], args["old_id"]),
         )
         return "Correction recorded. Earlier content retained.", False
@@ -276,13 +282,13 @@ class Request(Commands):
     @staticmethod
     def scope(args):
         return (
-            " AND (:wing='' OR wing=:wing) AND (:room='' OR room=:room)",
-            {"wing": args.get("wing", ""), "room": args.get("room", "")},
+            " AND (:project='' OR project=:project) AND (:topic='' OR topic=:topic)",
+            {"project": args.get("project", ""), "topic": args.get("topic", "")},
         )
 
     def get_memory(self, key):
         row = self.db.execute(
-            "SELECT * FROM memories WHERE drawer_id=?", (key,)
+            "SELECT * FROM memories WHERE memory_id=?", (key,)
         ).fetchone()
         if not row:
             return {}
@@ -300,8 +306,8 @@ class Request(Commands):
         span = window(task, today)
         key = (
             generation,
-            params["wing"],
-            params["room"],
+            params["project"],
+            params["topic"],
             code or task,
             today if span else None,
         )
@@ -312,7 +318,7 @@ class Request(Commands):
         def lookup(phrases):
             expr = " OR ".join('"' + p + '"' for p in phrases)
             records = self.db.execute(
-                f"""SELECT drawer_id,wing,room,memories.content,
+                f"""SELECT memory_id,project,topic,memories.content,
                 -bm25(terms,1.0,{REPLY}) AS strength FROM terms JOIN memories
                 ON terms.rowid=memories.rowid WHERE terms MATCH :q
                 AND successor IS NULL{scope}
@@ -322,8 +328,8 @@ class Request(Commands):
             return [
                 {
                     "id": r[0],
-                    "wing": r[1],
-                    "room": r[2],
+                    "project": r[1],
+                    "topic": r[2],
                     "text": r[3],
                     "words": r[4],
                     "score": 1 / (1 + i * 0.1),
@@ -374,8 +380,8 @@ class Request(Commands):
                         [
                             {
                                 "id": r[0],
-                                "wing": r[1],
-                                "room": r[2],
+                                "project": r[1],
+                                "topic": r[2],
                                 "text": r[3],
                                 "start": r[5] if len(r) > 5 else 0,
                                 "meaning": r[6] if len(r) > 6 else 1 / (i + 1),
@@ -396,7 +402,7 @@ class Request(Commands):
             for hit in shown
             if (
                 row := self.db.execute(
-                    "SELECT reply FROM memories WHERE drawer_id=? AND reply<>''",
+                    "SELECT reply FROM memories WHERE memory_id=? AND reply<>''",
                     (hit["id"],),
                 ).fetchone()
             )
@@ -422,7 +428,7 @@ class Request(Commands):
 
         # IDs and their order never depend on the verdict. Only the wording does.
         lines = [
-            f"{h['wing']}/{h['room']} {h['id']}\n"
+            f"{h['project']}/{h['topic']} {h['id']}\n"
             + ("(unrelated text left out)" if verdict == "none" else readable(h))
             for h in shown
         ]
@@ -450,7 +456,7 @@ class Request(Commands):
 
         def score(key):
             row = self.db.execute(
-                "SELECT created FROM memories WHERE drawer_id=?", (key,)
+                "SELECT created FROM memories WHERE memory_id=?", (key,)
             ).fetchone()
             return closeness(row[0], span) if row else 0.0
 

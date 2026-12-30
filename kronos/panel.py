@@ -54,30 +54,30 @@ def _change(store, data):
                 raise Conflict
             project = data["project"]
             if not db.execute(
-                "SELECT 1 FROM memories WHERE wing=?", (project,)
+                "SELECT 1 FROM memories WHERE project=?", (project,)
             ).fetchone():
                 raise ValueError
             if op == "delete":
                 if data["confirm"] != project:
                     raise ValueError
                 db.execute(
-                    "DELETE FROM terms WHERE rowid IN (SELECT rowid FROM memories WHERE wing=?)",
+                    "DELETE FROM terms WHERE rowid IN (SELECT rowid FROM memories WHERE project=?)",
                     (project,),
                 )
-                db.execute("DELETE FROM memories WHERE wing=?", (project,))
+                db.execute("DELETE FROM memories WHERE project=?", (project,))
             elif op == "rename":
                 new = data["name"]
                 if not re.fullmatch(r"[\w-]{1,60}", new):
                     raise ValueError
-                if db.execute("SELECT 1 FROM memories WHERE wing=?", (new,)).fetchone():
+                if db.execute("SELECT 1 FROM memories WHERE project=?", (new,)).fetchone():
                     raise Conflict
-                db.execute("UPDATE memories SET wing=? WHERE wing=?", (new, project))
+                db.execute("UPDATE memories SET project=? WHERE project=?", (new, project))
             else:
                 if "|" in data["reason"] or "|" in data["id"]:
                     raise ValueError
                 cmd = "revise {id} | {reason} | {body}".format(**data)
                 _, failed = Request(db, store).kronos_command(
-                    {"command": cmd, "wing": project}
+                    {"command": cmd, "project": project}
                 )
                 if failed:
                     raise ValueError
@@ -85,8 +85,8 @@ def _change(store, data):
         rows = [
             dict(row)
             for row in db.execute(
-                """SELECT drawer_id AS id,wing AS project,room,content,created,successor,reason,changed
-               FROM memories ORDER BY wing, rowid DESC"""
+                """SELECT memory_id AS id,project,topic,content,created,successor,reason,changed
+               FROM memories ORDER BY project, rowid DESC"""
             )
         ]
         return dict(revision=rev, records=rows)

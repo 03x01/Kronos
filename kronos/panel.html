@@ -40,7 +40,7 @@ function edit(action,item){
  const data={action,project,revision:state.revision};
  $('#fields').replaceChildren();$('#warning').textContent='';
  $('#title').textContent=del?'Delete '+project+'?':rename?'Rename '+project:'Revise memory';
- $('#note').textContent=del?'This removes all memories and revision history in this project. This cannot be undone here.':rename?'All rooms and revision history move together.':'The previous version stays in history.';
+ $('#note').textContent=del?'This removes all memories and revision history in this project. This cannot be undone here.':rename?'All topics and revision history move together.':'The previous version stays in history.';
  function field(name,label,value,min,max){
    const l=add($('#fields'),'label',label),i=add(l,name==='body'?'textarea':'input','');
    i.name=name;i.value=value;i.required=true;i.minLength=min;i.maxLength=max;
@@ -72,7 +72,7 @@ function render(){
  button($('#actions'),'Delete project',()=>edit('delete')).className='danger';
  function card(r,parent){
   const a=add(parent,'article',''),lines=r.content.split('\n');
-  add(a,'small',r.room+' · '+r.created+' UTC');add(a,'h3',lines.shift());add(a,'p',lines.join('\n'));
+  add(a,'small',r.topic+' · '+r.created+' UTC');add(a,'h3',lines.shift());add(a,'p',lines.join('\n'));
   if(r.successor)add(a,'small','Replaced · '+r.reason);
   else button(a,'Edit memory',()=>edit('revise',r));
  }

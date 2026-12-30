@@ -103,13 +103,13 @@ class LocalVectors:
         import numpy as np
 
         # Each scope is indexed separately. Only changed rows need new embeddings.
-        key = (params["wing"], params["room"])
+        key = (params["project"], params["topic"])
         state = self.indexes.get(key)
         if state and state["generation"] == generation:
             return state
         known = state["memories"] if state else {}
         active = db.execute(
-            "SELECT rowid,drawer_id FROM memories WHERE successor IS NULL" + scope,
+            "SELECT rowid,memory_id FROM memories WHERE successor IS NULL" + scope,
             params,
         ).fetchall()
         memories, waiting = {}, []
@@ -159,7 +159,7 @@ class LocalVectors:
     ):
         """Compare the query with every sentence and keep the best one per memory.
 
-        Return (id, wing, room, content, distance, offset, strength) rows, strongest
+        Return (id, project, topic, content, distance, offset, strength) rows, strongest
         first. IDs in keep are always scored, even beyond max_distance.
         """
         import numpy as np
@@ -189,7 +189,7 @@ class LocalVectors:
             if identity not in keep and (place >= POOL or distance > max_distance):
                 continue
             row = db.execute(
-                "SELECT drawer_id,wing,room,content FROM memories WHERE rowid=:n AND successor IS NULL"
+                "SELECT memory_id,project,topic,content FROM memories WHERE rowid=:n AND successor IS NULL"
                 + scope,
                 dict(params, n=n),
             ).fetchone()

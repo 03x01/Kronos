@@ -97,6 +97,21 @@ def confidence(task, texts, top):
     return ("good" if certainty >= 0.85 else "unsure"), missing
 
 
+# Argument names from before 0.5, still understood.
+EARLIER_NAMES = {"wing": "project", "room": "topic"}
+
+
+def current_names(args):
+    """Translate earlier argument names. A current name wins if both are given."""
+    if not args or not EARLIER_NAMES.keys() & args.keys():
+        return args
+    kept = {k: v for k, v in args.items() if k not in EARLIER_NAMES}
+    for old, new in EARLIER_NAMES.items():
+        if args.get(old):
+            kept[new] = kept.get(new) or args[old]
+    return kept
+
+
 def shorten(text, limit=4000):
     """Keep one saved chat from flooding a history listing."""
     if len(text) <= limit:
@@ -116,19 +131,19 @@ class Commands:
         parts = command.strip().split(None, 1)
         verb = parts[0].lower().removeprefix("/") if parts else ""
         body = parts[1].strip() if len(parts) == 2 else ""
-        wing = args.get("wing", "")
-        room = args.get("room", "")
+        project = args.get("project", "")
+        topic = args.get("topic", "")
         if any(
             not isinstance(v, str) or (v and not re.fullmatch(r"[\w-]{1,60}", v))
-            for v in (wing, room)
+            for v in (project, topic)
         ):
-            return "Invalid project or room.", True
+            return "Invalid project or topic.", True
         if verb == "help" and not body:
             return (
                 "Kronos · developed by sigh\nrecall QUERY · how QUERY · status\n"
                 "With a project: remember TITLE | FACT · teach TITLE | STEPS\n"
                 "chat TITLE | YOUR WORDS | AI REPLY\n"
-                "revise ID | REASON | NEW TEXT · history ID · correct OLD_ID NEW_ID REASON (same project and room)\n"
+                "revise ID | REASON | NEW TEXT · history ID · correct OLD_ID NEW_ID REASON (same project and topic)\n"
                 "Procedures are reference text. Kronos never runs them."
             ), False
         if verb == "status" and not body:
@@ -136,13 +151,13 @@ class Commands:
         if verb in ("recall", "how"):
             if not 3 <= len(body) <= 500:
                 return "Use a query of 3 to 500 characters.", True
-            if verb == "how" and room not in ("", "procedures"):
-                return "Use how with the procedures room.", True
+            if verb == "how" and topic not in ("", "procedures"):
+                return "Use how with the procedures topic.", True
             return self.kronos_context(
-                dict(task=body, wing=wing, room="procedures" if verb == "how" else room)
+                dict(task=body, project=project, topic="procedures" if verb == "how" else topic)
             )
-        if not wing:
-            return "Specify a project (wing). Use help for commands.", True
+        if not project:
+            return "Specify a project. Use help for commands.", True
         if verb in ("remember", "chat", "teach"):
             title, sep, content = body.partition("|")
             reply = ""
@@ -159,12 +174,12 @@ class Commands:
                 or "\n" in title
             ):
                 return "Expected TITLE (2–60 characters) | TEXT (10+ characters).", True
-            if skill and room not in ("", "procedures"):
-                return "Teach stores procedures in the procedures room.", True
+            if skill and topic not in ("", "procedures"):
+                return "Teach stores procedures in the procedures topic.", True
             return self.kronos_save(
                 dict(
-                    wing=wing,
-                    room="procedures" if skill else room or "facts",
+                    project=project,
+                    topic="procedures" if skill else topic or "facts",
                     content=title + "\n" + content,
                     reply=reply.strip(),
                     label=title,
@@ -178,15 +193,15 @@ class Commands:
             return "Unknown command. Use help.", True
 
         def get(key):
-            if not key or self.drawer_arg(key) != key:
+            if not key or self.exact_id(key) != key:
                 raise KronosError("Expected an exact memory ID.")
             row = self.get_memory(key)
             if (
-                row.get("wing") != wing
-                or (room and row.get("room") != room)
+                row.get("project") != project
+                or (topic and row.get("topic") != topic)
                 or not row.get("content")
             ):
-                raise KronosError("Memory missing or outside this project or room.")
+                raise KronosError("Memory missing or outside this project or topic.")
             return row
 
         if verb == "revise":
@@ -230,8 +245,8 @@ class Commands:
             return "Expected two distinct IDs and a reason (3–120 characters).", True
         old, new, reason = fields
         a, b = get(old), get(new)
-        if a["room"] != b["room"] or a["successor"] or b["successor"]:
-            return "Choose two current memories in the same room.", True
+        if a["topic"] != b["topic"] or a["successor"] or b["successor"]:
+            return "Choose two current memories in the same topic.", True
         return self.kronos_supersede(dict(old_id=old, new_id=new, reason=reason))
 
     @staticmethod

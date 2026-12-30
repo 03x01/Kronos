@@ -9,6 +9,7 @@ import tomllib
 from pathlib import Path
 
 from .accounts import add_storage, open_storage
+from .core import EARLIER_NAMES
 
 
 def remote(config, args):
@@ -48,22 +49,25 @@ def remote(config, args):
                 dict(
                     protocolVersion="2025-06-18",
                     capabilities={},
-                    clientInfo=dict(name="Kronos CLI", version="0.4.0rc1"),
+                    clientInfo=dict(name="Kronos CLI", version="0.5.0rc1"),
                 ),
                 1,
             )
             rpc("notifications/initialized", {})
-            if "kronos_command" not in {
-                t["name"] for t in rpc("tools/list", {}, 2)["tools"]
-            }:
+            tools = {t["name"]: t for t in rpc("tools/list", {}, 2)["tools"]}
+            if "kronos_command" not in tools:
                 raise RuntimeError("Server does not advertise Kronos commands.")
+            # A server from before 0.5 would ignore the current names, so use its own.
+            known = tools["kronos_command"].get("inputSchema", {}).get("properties", {})
+            scope = {"project": args.project, "topic": args.topic}
+            for old, new in EARLIER_NAMES.items():
+                if old in known and new not in known:
+                    scope[old] = scope.pop(new)
             result = rpc(
                 "tools/call",
                 dict(
                     name="kronos_command",
-                    arguments=dict(
-                        command=args.command, wing=args.wing, room=args.room
-                    ),
+                    arguments=dict(command=args.command, **scope),
                 ),
                 3,
             )
@@ -81,8 +85,10 @@ def remote(config, args):
 
 def main():
     p = argparse.ArgumentParser(description="Kronos agent memory")
-    p.add_argument("--wing", default="")
-    p.add_argument("--room", default="")
+    p.add_argument("--project", default="")
+    p.add_argument("--topic", default="")
+    for old, new in EARLIER_NAMES.items():
+        p.add_argument("--" + old, dest=new, default="", help=argparse.SUPPRESS)
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--db", type=Path)
     add_storage(p, source)
@@ -101,7 +107,7 @@ def main():
 
         store = bound or Store(args.db, model=args.model)
         try:
-            text, error = store.run(args.command, args.wing, args.room)
+            text, error = store.run(args.command, args.project, args.topic)
         finally:
             store.close()
     print(text)
