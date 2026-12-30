@@ -53,7 +53,7 @@ def run(x, encoder, *, replies=True, dates=True):
         }
         if not said["user"]:
             continue
-        k = f"drawer_{i:032x}"
+        k = f"memory_{i:032x}"
         reply = said["assistant"] if replies else ""
         docs.append((k, said["user"], reply, moment(day).isoformat(" ")))
         mapping[k] = sid
@@ -70,7 +70,7 @@ def run(x, encoder, *, replies=True, dates=True):
         with store.reader as db:
             db.execute("DROP INDEX no_duplicate")
             db.executemany(
-                "INSERT INTO memories(drawer_id,wing,room,content,reply,created) VALUES (?,'test','facts',?,?,?)",
+                "INSERT INTO memories(memory_id,project,topic,content,reply,created) VALUES (?,'test','facts',?,?,?)",
                 docs,
             )
         if dates:
@@ -81,7 +81,7 @@ def run(x, encoder, *, replies=True, dates=True):
         got = [
             mapping[k]
             for k in re.findall(
-                r"^test/facts (drawer_[0-9a-f]{32})$", out, re.MULTILINE
+                r"^test/facts (memory_[0-9a-f]{32})$", out, re.MULTILINE
             )
         ]
         assert len(got) <= 5 and len(set(got)) == len(got)

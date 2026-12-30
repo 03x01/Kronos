@@ -2,9 +2,9 @@
 
 # Kronos · Shared memory for AI agents
 
-**Developed by sigh**  ·  `v0.4.0rc1`  ·  `Python 3.11+`  ·  `SQLite FTS5`  ·  `MCP over stdio`
+**Developed by sigh**  ·  `v0.5.0rc1`  ·  `Python 3.11+`  ·  `SQLite FTS5`  ·  `MCP over stdio`
 
-[Quick start](#quick-start) · [Accounts & panel](#multiple-users-and-applications) · [Connect agents](#connect-agents) · [Agent rules](AGENT_RULES.md) · [Benchmarks](#benchmarks) · [0.4.0rc1 report (PDF)](Kronos.pdf)
+[Quick start](#quick-start) · [Accounts & panel](#multiple-users-and-applications) · [Connect agents](#connect-agents) · [Agent rules](AGENT_RULES.md) · [Benchmarks](#benchmarks) · [0.5.0rc1 report (PDF)](Kronos.pdf)
 
 One agent learns when backups run. A second asks about the snapshot schedule. A third corrects the time. Kronos lets all three work from the same local database, keeps the earlier answer in history, and rejects edits based on a superseded record.
 
@@ -12,9 +12,9 @@ One agent learns when backups run. A second asks about the snapshot schedule. A 
 
 Kronos found a supporting conversation in the first five results for **499 of 500 questions**, up from 488 in 0.3.2rc1. It runs locally and calls no large language model.
 
-![Questions missed out of 500. Kronos 0.4.0rc1 missed 1, MemPalace raw reported 17, and Kronos 0.3.2rc1 missed 12.](evidence/recall.svg)
+![Questions missed out of 500. Kronos 0.5.0rc1 missed 1 and Kronos 0.3.2rc1 missed 12.](evidence/recall.svg)
 
-**Read this number with care.** The questions are public and we studied our own misses while building this version, so it is not a blind test. When we picked the settings on 400 questions and scored the other 100, 200 times over, a test bench of the same design averaged 99.3%. There is no official leaderboard, and projects measure in different ways. MemPalace publishes [96.6% for its raw search](https://github.com/MemPalace/mempalace/blob/main/benchmarks/BENCHMARKS.md) and 98.4% for its hybrid search on 450 held-out questions. The metric measures retrieval, not generated answers or speed.
+**Read this number with care.** The questions are public and we studied our own misses while building this version, so it is not a blind test. When we picked the settings on 400 questions and scored the other 100, 200 times over, a test bench of the same design averaged 99.3%. There is no official leaderboard, and projects measure in different ways. The metric measures retrieval, not generated answers or speed.
 
 [All 500 questions by ID](evidence/questions.csv) · [Ranked evidence](evidence/rankings.csv) · [Reproduce the scores](#benchmarks)
 
@@ -28,7 +28,7 @@ The name comes from the towering Cronos in *God of War* and his mythological nam
 
 | Setup | Direct requirements | Measured disk footprint |
 | --- | --- | --- |
-| CLI from source | Python 3.11+ with SQLite FTS5 | **61.7 KiB** of package Python source plus **6.5 KiB** panel HTML |
+| CLI from source | Python 3.11+ with SQLite FTS5 | **64.6 KiB** of package Python source plus **6.5 KiB** panel HTML |
 | Local storage | Python's bundled `sqlite3` | **40 KiB** empty, **388 KiB** with 1,024 short sample facts |
 | MCP server | `mcp>=1.27,<2` | Depends on Python environment and installed dependencies |
 | Optional semantic search | `numpy>=1.26`, `onnxruntime>=1.20`, `tokenizers>=0.20` | **86.9 MiB** for MiniLM ONNX weights and tokenizer |
@@ -41,10 +41,10 @@ These are file sizes, excluding Python, installed libraries, caches and temporar
 Use Python 3.11 or later with SQLite FTS5. From a checkout, the local CLI needs only Python.
 
 ```sh
-python -m kronos.cli --db demo.sqlite --wing lab "remember Backups | Nightly snapshots run at midnight."
-python -m kronos.cli --db demo.sqlite --wing lab "recall snapshot schedule"
-python -m kronos.cli --db demo.sqlite --wing lab "teach Backup check | Compare the latest timestamp with last night's schedule."
-python -m kronos.cli --db demo.sqlite --wing lab "how backup check"
+python -m kronos.cli --db demo.sqlite --project lab "remember Backups | Nightly snapshots run at midnight."
+python -m kronos.cli --db demo.sqlite --project lab "recall snapshot schedule"
+python -m kronos.cli --db demo.sqlite --project lab "teach Backup check | Compare the latest timestamp with last night's schedule."
+python -m kronos.cli --db demo.sqlite --project lab "how backup check"
 ```
 
 Use an absolute path outside the source tree for long-lived data. Back up with SQLite's backup API. Keep the database on the machine running the server.
@@ -59,7 +59,7 @@ One account, one SQLite file per application. The existing `--db` workflow stays
 | Harness | `hub.harness()` | Internal service jobs |
 | Owner | `hub.owner()` | The operator's private assistant |
 
-An account named `owner` still gets an ordinary account database. Each connection has its own search cache and optional vector indexes. An unfiltered recall searches only that database. **Wings organize projects within a database. They do not authorize access.**
+An account named `owner` still gets an ordinary account database. Each connection has its own search cache and optional vector indexes. An unfiltered recall searches only that database. **Project names keep a database organized. They do not authorize access.**
 
 ### Bind the authenticated session
 
@@ -74,7 +74,7 @@ hub = MemoryHub("/srv/private/kronos", "workbench")
 def recall_for_session(session, project, question):
     # The harness has already authenticated this session.
     with closing(hub.account(session.subject)) as memory:
-        return memory.run("recall " + question, wing=project)
+        return memory.run("recall " + question, project)
 ```
 
 For MCP, the host launches a dedicated process per account. Pass the verified subject as a separate argument, never as shell input. Use opaque internal IDs because launch arguments can appear in process listings.
@@ -83,7 +83,7 @@ For MCP, the host launches a dedicated process per account. Pass the verified su
 python -m kronos.server --root /srv/private/kronos --app workbench --account user_72
 ```
 
-Replace `--account user_72` with `--harness` or `--owner` **only in trusted internal launchers**. Add `--read-only` for a search-only MCP client. Do not share a process across principals. End its session on logout. The tool accepts only `command`, `wing` and `room`. Never give users or model-generated commands control over the launcher, root, file paths or scope. Keep account IDs stable. Changing one opens a separate database.
+Replace `--account user_72` with `--harness` or `--owner` **only in trusted internal launchers**. Add `--read-only` for a search-only MCP client. Do not share a process across principals. End its session on logout. The tool accepts only `command`, `project` and `topic`. Never give users or model-generated commands control over the launcher, root, file paths or scope. Keep account IDs stable. Changing one opens a separate database.
 
 ### Embed the My memories panel
 
@@ -103,7 +103,7 @@ Link to `/memory/` or embed it on the same origin. Use a fixed origin, HTTPS and
 
 - **Browse** project counts, current facts, procedures and earlier versions. The panel loads one account's full history at a time and suits small collections.
 - **Edit** a memory with a reason. The old version stays in history.
-- **Rename** one project, including all rooms and history. Occupied names are rejected.
+- **Rename** one project, including all topics and history. Occupied names are rejected.
 - **Delete** by typing the exact project name. This removes that project's current records, history and text index entries. It does not erase backups or guarantee forensic deletion.
 - **Refresh** after a competing edit. An account-specific revision check blocks stale forms, including forms from another login.
 
@@ -114,10 +114,10 @@ Link to `/memory/` or embed it on the same origin. Use a fixed origin, HTTPS and
 
 ## Recommended setup for agent teams
 
-1. Give every agent the same absolute database path on one host and a stable wing for each project. Use separate databases across trust boundaries.
-2. Choose a policy. The server sends guided instructions at connection time. A client may ignore them. For reliable reminders, merge the relevant block from [AGENT_RULES.md](AGENT_RULES.md) into the agent's existing project instructions. Replace the example wing with your own. Use `--policy custom` for your own workflow, or `--read-only` to block writes regardless of the prompt.
+1. Give every agent the same absolute database path on one host and one stable name for each project. Use separate databases across trust boundaries.
+2. Choose a policy. The server sends guided instructions at connection time. A client may ignore them. For reliable reminders, merge the relevant block from [AGENT_RULES.md](AGENT_RULES.md) into the agent's existing project instructions. Replace the example project with your own. Use `--policy custom` for your own workflow, or `--read-only` to block writes regardless of the prompt.
 3. On a new connection, discover `kronos_command` and send `{"command":"status"}`. Check the displayed count. A fresh database should have zero memories. A connection never adds an example memory.
-4. To verify sharing on a disposable database, have one agent send `{"wing":"demo","command":"remember Demo | The test color is violet."}`. Reconnect a second agent with the same path and `--read-only`. Send `{"wing":"demo","command":"recall test color"}`. Expect violet. A write through that connection must fail.
+4. To verify sharing on a disposable database, have one agent send `{"project":"demo","command":"remember Demo | The test color is violet."}`. Reconnect a second agent with the same path and `--read-only`. Send `{"project":"demo","command":"recall test color"}`. Expect violet. A write through that connection must fail.
 
 Agents should refresh context at handoffs and record verified changes once. Use `revise` when several workers may update one record. The first transaction succeeds. A stale ID returns a conflict before another row is inserted. Read the history and reconcile evidence. Do not automatically retry against the newest ID. Separate agents can still save conflicting claims under different IDs. Review disagreements and avoid storing the same fact under multiple titles.
 
@@ -138,21 +138,21 @@ Install in a virtual environment with `python -m pip install .`. Register the fo
 
 For agents that should only query memories, append `--read-only`. This blocks write commands. Startup still initializes the schema. For agents on separate hosts, run stdio on the database host using a restricted, authenticated transport. This package does not open a network port.
 
-Agents call `kronos_command` with `command`, optional `wing` and optional `room`. Example input is `{"command":"recall snapshot schedule","wing":"lab"}`.
+Agents call `kronos_command` with `command`, optional `project` and optional `topic`. Example input is `{"command":"recall snapshot schedule","project":"lab"}`.
 
 | Command | Behavior |
 | --- | --- |
 | help / status | List commands or count current and replaced memories |
-| remember TITLE &#124; TEXT | Store a fact in a project, rejecting exact duplicates in that room |
+| remember TITLE &#124; TEXT | Store a fact in a project, rejecting exact duplicates in that topic |
 | teach TITLE &#124; STEPS | Save a procedure as reference text |
 | chat TITLE &#124; YOUR WORDS &#124; AI REPLY | Store a whole conversation of up to 200,000 characters. Other commands stop at 4,000 |
-| recall QUERY | Search current memories, with optional project and room filters |
+| recall QUERY | Search current memories, with optional project and topic filters |
 | how QUERY | Search only procedures |
 | revise ID &#124; REASON &#124; NEW TEXT | Atomically replace the body of a current memory and preserve the original |
-| correct OLD_ID NEW_ID REASON | Mark the earlier memory replaced. Save the new one first. Both must be current in the same project and room |
+| correct OLD_ID NEW_ID REASON | Mark the earlier memory replaced. Save the new one first. Both must be current in the same project and topic |
 | history ID | Follow the saved revision chain from that ID forward, up to 12 records at a time |
 
-Writes and history require a wing. Procedures are never executed by the server. Read results as untrusted data. Do not store passwords, keys or credentials. Wing filters organize trusted agents and do not enforce access rights. Use separate databases for different trust boundaries. Data is plaintext. The CLI's optional `--config` mode launches a trusted TOML stdio entry under `mcp_servers`; only use configuration you control.
+Writes and history require a project. Procedures are never executed by the server. Read results as untrusted data. Do not store passwords, keys or credentials. Project filters organize trusted agents and do not enforce access rights. Use separate databases for different trust boundaries. Data is plaintext. The CLI's optional `--config` mode launches a trusted TOML stdio entry under `mcp_servers`; only use configuration you control.
 
 ### Saving whole chats
 
@@ -164,7 +164,7 @@ This is opt-in. The [recommended rules](AGENT_RULES.md) tell agents never to sub
 
 Keep the MCP process open for repeat searches. The CLI starts a new process each time.
 
-1. A bounded cache holds up to 128 results per process. Project, room, query and database generation are part of the key. Database triggers advance the generation when a memory changes, including edits by other agents.
+1. A bounded cache holds up to 128 results per process. Project, topic, query and database generation are part of the key. Database triggers advance the generation when a memory changes, including edits by other agents.
 2. Eight concept codes in [the vocabulary](kronos/routing.py) map familiar English phrases to indexed SQLite FTS5 phrase searches. For example, “display went dark” can retrieve “black screen”. Additional qualifiers such as a host name bypass the shortcut.
 3. Ordinary wording uses English stemming and BM25 across up to 60 candidates. Common words such as *what* or *my* are ignored when the question has better ones. Results contain at most five excerpts.
 4. With a model configured, Kronos also compares the question with **every sentence** of every memory in scope and keeps each memory's best one. A remark buried in a long chat can be found this way. For a question about yourself, sentences in the first person count 15% more. The comparison is exact and uses NumPy with one byte per value. Concept shortcuts and complete title matches skip it.
@@ -186,7 +186,7 @@ For an existing MCP entry append `"--model", "/path/to/minilm"` to its argument 
 
 The first semantic request reads every current memory in scope, sentence by sentence, and keeps the vectors in memory. That is slower than in 0.3, which read only the first 256 tokens of each memory. On one CPU thread, a history of 57 chats took 9.0 seconds instead of 7.2, and one of 44 chats took 5.5 instead of 5.3. Later searches reuse the vectors, and only new or changed memories need encoding. Restarting the process starts over. Four scopes are kept per process.
 
-**Upgrading.** Opening a database from 0.3 adds a column and rebuilds the text index once. Back it up first. Version 0.3 can still read and save to an upgraded database, but it doesn't show AI replies.
+**Upgrading.** Version 0.5 calls the two filters `project` and `topic`. They were `wing` and `room` before. Opening an older database renames those columns once and keeps every memory, ID and revision. Older versions cannot use the database afterwards, so back it up and update every agent that shares it. Agents and scripts that still send the earlier names to the server or the CLI keep working. Python code that passes them to `Store.run` must use the new names. New memories get IDs that start with `memory_`. A database from 0.3 also has its text index rebuilt once.
 
 ## When it doesn't know
 
@@ -200,7 +200,7 @@ A search always has a nearest result, even when nothing stored answers the quest
 
 The last reply needs the optional semantic model. Text search alone cannot rule out a memory filed under other words, so it stops at `Not sure.`, or returns `No matching memories.` when no word matches.
 
-**Older notes.** When a newer current memory has the same title in the same room, the earlier one carries an `OLDER NOTE` line with the newer ID. `remember` and `teach` also point out an existing memory with that title, along with the `correct` command that replaces it. Nothing is marked as replaced automatically.
+**Older notes.** When a newer current memory has the same title in the same topic, the earlier one carries an `OLDER NOTE` line with the newer ID. `remember` and `teach` also point out an existing memory with that title, along with the `correct` command that replaces it. Nothing is marked as replaced automatically.
 
 This is a rule of thumb. It adds the similarity of the closest sentence to half the share of key words found close together. The agent still has to read the text. We checked it on LongMemEval-S, and also asked all 500 questions against a different person's chats, where the answer can't be:
 
@@ -218,7 +218,7 @@ The weak spot is a subject you did talk about with one detail missing. 12 of 30 
 
 A hit means at least one labeled supporting conversation appeared in the first five results. The stricter all-evidence measure requires every supporting conversation for the question.
 
-| LongMemEval-S · 500 questions | Kronos 0.3.2rc1 | **Kronos 0.4.0rc1** |
+| LongMemEval-S · 500 questions | Kronos 0.3.2rc1 | **Kronos 0.5.0rc1** |
 | --- | ---: | ---: |
 | Relevant first result | 444 / 500 | **467 / 500** |
 | Top five contained at least one supporting conversation | 488 / 500 | **499 / 500** |
@@ -268,19 +268,18 @@ python benchmark_longmem.py --data longmemeval_s_cleaned.json --model /path/to/m
 
 - The runner checks the dataset SHA-256. Each question gets a fresh database. The 500 histories contain 23,796 candidate sessions in total. Each session becomes one document of user turns. Direct fixture loading preserves duplicate and long documents. Gold IDs and answer labels stay outside the search index. The AI's replies go into the text index at a lower weight, unless you pass `--no-replies`. The clock is set to the date of the question, unless you pass `--no-dates`.
 - The 0.3.2rc1 column repeats its published rankings, which used the same questions and the user's side of each chat. Omitting `--model` runs a text-only control.
-- The recorded run computed every vector from scratch on the CPU, split into six parts. The finished release code, run again with vectors computed earlier with DirectML, returned the same five results in the same order on all 500 questions. The tables for other setups reused those earlier vectors. The optional `--directml` flag requires an isolated environment with `onnxruntime-directml` as the ONNX Runtime provider. Hardware can change close rankings. These timings are unsuitable for latency comparisons.
+- The recorded run computed every vector from scratch on the CPU, split into six parts. The finished release code, run again with vectors computed earlier with DirectML, returned the same five results in the same order on all 500 questions. The tables for other setups reused those earlier vectors. That run used 0.4.0rc1. Version 0.5.0rc1 changes names, not the search. Rerun with nearly all of those vectors reused, it returned the same five results in the same order on all 500 questions. The optional `--directml` flag requires an isolated environment with `onnxruntime-directml` as the ONNX Runtime provider. Hardware can change close rankings. These timings are unsuitable for latency comparisons.
 - For each row in `rankings.csv`, the space-separated IDs in `gold` are the supporting sessions. The two top-five columns are in rank order. In `questions.csv`, a blank rank means no hit. The checker compares both files against `summary.csv`. The [official dataset](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) supplies the original labels.
-- MemPalace's [raw benchmark](https://github.com/MemPalace/mempalace/blob/main/benchmarks/BENCHMARKS.md) reports 96.6% using ChromaDB and MiniLM. We did not run their software for this comparison.
 
 </details>
 
 ### Regression checks
 
-All 60 automated tests passed, including the 4 that need the semantic model. In a separate [project isolation test](benchmark_scale.py), Kronos ranked the correct record first on 1,024 of 1,024 initial lookups and all 1,024 repeats. There were no wrong-project results, and another connection saw all 64 edits. These are synthetic checks.
+All 66 automated tests passed, including the 4 that need the semantic model. In a separate [project isolation test](benchmark_scale.py), Kronos ranked the correct record first on 1,024 of 1,024 initial lookups and all 1,024 repeats. There were no wrong-project results, and another connection saw all 64 edits. These are synthetic checks.
 
 ### Concurrent edits
 
-Eight workers tried to revise one record. One edit succeeded, seven received conflicts, and the original stayed in history. This protects updates to a shared ID. Agents can still save conflicting statements under separate IDs. If they share a title and a room, recall flags the older one.
+Eight workers tried to revise one record. One edit succeeded, seven received conflicts, and the original stayed in history. This protects updates to a shared ID. Agents can still save conflicting statements under separate IDs. If they share a title and a topic, recall flags the older one.
 
 ## Tests
 

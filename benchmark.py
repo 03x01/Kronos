@@ -42,7 +42,7 @@ def main():
                 top += expected in rows[0]
                 found += expected in result
                 leaks += any(
-                    not r.startswith(f"lab{i}/") for r in rows if "drawer_" in r
+                    not r.startswith(f"lab{i}/") for r in rows if "memory_" in r
                 )
         print(
             f"{len(times)} queries, top 1: {top}, top 5: {found}, scope leaks: {leaks}, median {median(times):.2f} ms"

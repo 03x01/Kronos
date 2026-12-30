@@ -47,30 +47,30 @@ def run():
         try:
             cases = {}
             for w in range(8):
-                wing = f"project{w}"
-                cases[wing] = []
+                project = f"project{w}"
+                cases[project] = []
                 for service in services:
                     for field in fields:
                         body = f"The assigned code is {rng.getrandbits(64):016x}."
-                        text, err = s.run(f"remember {service} {field} | {body}", wing)
+                        text, err = s.run(f"remember {service} {field} | {body}", project)
                         assert not err and text.startswith("Saved as "), text
-                        cases[wing].append(
+                        cases[project].append(
                             (f"recall {field} {service}", text.split()[-1])
                         )
             summary = {}
             samples = {k: [] for k in ("first", "repeat")}
-            for wing, queries in cases.items():
+            for project, queries in cases.items():
                 for phase_rows in samples.values():
                     rng.shuffle(queries)
                     for query, expected in queries:
                         start = perf_counter_ns()
-                        result, err = s.run(query, wing)
+                        result, err = s.run(query, project)
                         elapsed = (perf_counter_ns() - start) / 1e6
                         assert not err, result
                         rows = result.split("\n\n")
                         right = rows[0].splitlines()[0].endswith(" " + expected)
                         leaks = sum(
-                            "drawer_" in r and not r.startswith(wing + "/")
+                            "memory_" in r and not r.startswith(project + "/")
                             for r in rows
                         )
                         phase_rows.append((elapsed, right, leaks))
@@ -85,15 +85,15 @@ def run():
                 }
             other = Store(db)
             verified = 0
-            for wing, queries in cases.items():
+            for project, queries in cases.items():
                 for query, original in queries[:8]:
-                    assert original in s.run(query, wing)[0]
+                    assert original in s.run(query, project)[0]
                     reply, err = other.run(
                         f"revise {original} | rotated | New code {rng.getrandbits(64):016x}.",
-                        wing,
+                        project,
                     )
                     assert not err, reply
-                    actual = s.run(query, wing)[0]
+                    actual = s.run(query, project)[0]
                     verified += int(
                         reply.split()[-1] in actual.splitlines()[0]
                         and original not in actual
