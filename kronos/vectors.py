@@ -59,7 +59,7 @@ class LocalVectors:
             avg = (output * mask).sum(axis=1) / np.maximum(mask.sum(axis=1), 1)
             return avg / np.maximum(np.linalg.norm(avg, axis=1, keepdims=True), 1e-9)
 
-    def search(self, query, db, scope, params, generation):
+    def search(self, query, db, scope, params, generation, *, max_distance=0.68):
         import numpy as np
         from usearch.index import Index
 
@@ -110,7 +110,7 @@ class LocalVectors:
             )
             found = []
             for n, distance in zip(matches.keys, matches.distances):
-                if float(distance) > 0.68:
+                if float(distance) > max_distance:
                     continue
                 row = db.execute(
                     "SELECT drawer_id,wing,room,content FROM memories WHERE rowid=:n AND successor IS NULL"

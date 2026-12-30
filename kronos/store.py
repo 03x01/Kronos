@@ -30,6 +30,18 @@ END;
 """
 
 
+def fuse_rankings(lexical, semantic):
+    """Reciprocal rank fusion over distinct drawers, with stable lexical ties."""
+    totals = {}
+    items = {}
+    for ranking, weight in ((lexical, 1.0), (semantic, 0.75)):
+        for rank, item in enumerate(ranking[:5], start=1):
+            key = item["id"]
+            items.setdefault(key, item)
+            totals[key] = totals.get(key, 0.0) + weight / (rank + 2)
+    return [items[key] for key in sorted(items, key=totals.get, reverse=True)]
+
+
 class Store:
     def __init__(self, path, model=None, persistent=False):
         self.cache = Recent()
@@ -200,44 +212,53 @@ class Request(Commands):
             # Do not let a shared article crowd real matches out of the FTS limit.
             meaningful = [term for term in terms if term.casefold() in informative]
             rows = lookup(meaningful or terms)
-        vector_hit = False
-        if (
-            self.store.vectors
-            and not concept_hit
-            and (
-                not rows
-                or not any(
-                    informative.intersection(canonical(r[3]).split()) for r in rows[:5]
+
+        def hits(records):
+            return [
+                dict(
+                    id=r[0],
+                    wing=r[1],
+                    room=r[2],
+                    text=r[3],
+                    score=1 / (1 + i * 0.1),
+                    old=False,
+                )
+                for i, r in enumerate(records)
+            ]
+
+        ranked = hits(rows)
+        if not concept_hit:
+            ranked = self.hybrid_hits(args["task"], ranked)
+        if self.store.vectors and not concept_hit:
+            # A complete title match is a precise lookup. A single word in
+            # a long conversation is not enough to suppress semantic retrieval.
+            precise = bool(
+                informative
+                and ranked
+                and informative.issubset(
+                    canonical(ranked[0]["text"].partition("\n")[0]).split()
                 )
             )
-        ):
-            try:
-                nearby = self.store.vectors.search(
-                    args["task"], self.db, scope, params, generation
-                )
-                if nearby:
-                    rows = nearby
-                    vector_hit = True
-            except (ImportError, OSError, RuntimeError, ValueError) as exc:
-                logging.warning(
-                    "Kronos semantic lookup unavailable (%s), using text search",
-                    type(exc).__name__,
-                )
-                key = None
-        hits = [
-            dict(
-                id=r[0],
-                wing=r[1],
-                room=r[2],
-                text=r[3],
-                score=1 / (1 + i * 0.1),
-                old=False,
-            )
-            for i, r in enumerate(rows)
-        ]
-        ranked = (
-            hits if vector_hit or concept_hit else self.hybrid_hits(args["task"], hits)
-        )
+            if not precise:
+                try:
+                    nearby = self.store.vectors.search(
+                        args["task"],
+                        self.db,
+                        scope,
+                        params,
+                        generation,
+                        max_distance=0.90
+                        if len(ranked) >= 5 and len(informative) > 1
+                        else 0.68,
+                    )
+                    if nearby:
+                        ranked = fuse_rankings(ranked, hits(nearby))
+                except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                    logging.warning(
+                        "Kronos semantic lookup unavailable (%s), using text search",
+                        type(exc).__name__,
+                    )
+                    key = None
         lines = [
             f"{h['wing']}/{h['room']} {h['id']}\n{h['text'][:1200]}"
             for h in ranked[:5]
