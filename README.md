@@ -2,17 +2,21 @@
 
 # Kronos · Shared memory for AI agents
 
-**Developed by sigh**  ·  `v0.3.0`  ·  `Python 3.11+`  ·  `SQLite FTS5`  ·  `MCP over stdio`
+**Developed by sigh**  ·  `v0.3.1rc1`  ·  `Python 3.11+`  ·  `SQLite FTS5`  ·  `MCP over stdio`
 
-[Quick start](#quick-start) · [Accounts & panel](#multiple-users-and-applications) · [Connect agents](#connect-agents) · [Agent rules](AGENT_RULES.md) · [Benchmarks](#benchmarks) · **[One-page report ↗](Kronos.pdf)**
+[Quick start](#quick-start) · [Accounts & panel](#multiple-users-and-applications) · [Connect agents](#connect-agents) · [Agent rules](AGENT_RULES.md) · [Benchmarks](#benchmarks) · **[Benchmark report](Kronos.pdf)**
 
 One agent learns when backups run. A second asks about the snapshot schedule. A third corrects the time. Kronos lets all three work from the same local database, keeps the earlier answer in history, and rejects edits based on a superseded record.
 
-| **1,024 / 1,024** | **12.4×** | **31 / 32** | **64 / 64** |
-| :--- | :--- | :--- | :--- |
-| Correct first matches across eight projects | Faster median on cached repeats | Correct first matches with hybrid search | Edits visible to another connection |
+## 97.6% on LongMemEval-S
 
-These are separate synthetic checks. [See the workloads and timings below.](#benchmarks)
+Kronos found a supporting conversation in the first five results for **488 of 500 questions**. That’s **one percentage point above** [MemPalace’s published 96.6% raw baseline](https://github.com/MemPalace/mempalace/blob/main/benchmarks/BENCHMARKS.md), equivalent to five additional hits on this set.
+
+![Questions missed out of 500. Kronos missed 12, MemPalace raw reported 17, and the previous Kronos missed 20.](evidence/recall.svg)
+
+This compares our local hybrid run with a separately published raw result. Some MemPalace hybrid configurations report higher scores. The metric measures retrieval, not generated answers or speed.
+
+**[One-page PDF](Kronos.pdf)** · [All 500 questions by ID](evidence/questions.csv) · [Ranked evidence](evidence/rankings.csv) · [Reproduce the scores](#benchmarks)
 
 ## Why Kronos?
 
@@ -24,7 +28,7 @@ The name comes from the towering Cronos in *God of War* and his mythological nam
 
 | Setup | Direct requirements | Measured disk footprint |
 | --- | --- | --- |
-| CLI from source | Python 3.11+ with SQLite FTS5 | **42.2 KiB** of package Python source plus **6.5 KiB** panel HTML |
+| CLI from source | Python 3.11+ with SQLite FTS5 | **43.2 KiB** of package Python source plus **6.5 KiB** panel HTML |
 | Local storage | Python's bundled `sqlite3` | **40 KiB** empty, **388 KiB** with 1,024 short sample facts |
 | MCP server | `mcp>=1.27,<2` | Depends on Python environment and installed dependencies |
 | Optional semantic search | `numpy>=1.26`, `onnxruntime>=1.20`, `tokenizers>=0.20`, `usearch>=2.19,<3` | **86.9 MiB** for MiniLM ONNX weights and tokenizer |
@@ -47,7 +51,7 @@ Use an absolute path outside the source tree for long-lived data. Back up with S
 
 ## Multiple users and applications
 
-**New in 0.3.0** · One account, one SQLite file per application. The existing `--db` workflow stays unchanged.
+One account, one SQLite file per application. The existing `--db` workflow stays unchanged.
 
 | Memory space | Trusted host API | Who gets the connection? |
 | --- | --- | --- |
@@ -156,7 +160,7 @@ Keep the MCP process open for repeat searches. The CLI starts a new process each
 1. A bounded cache holds up to 128 results per process. Project, room, query and database generation are part of the key. Database triggers advance the generation when a memory changes, including edits by other agents.
 2. Eight concept codes in [the vocabulary](kronos/routing.py) map familiar English phrases to indexed SQLite FTS5 phrase searches. For example, “display went dark” can retrieve “black screen”. Additional qualifiers such as a host name bypass the shortcut.
 3. Ordinary wording uses English stemming, BM25 and term coverage across up to 20 candidates. Results contain at most five excerpts.
-4. When configured, weak text matches fall back to a local MiniLM embedding and a USearch cosine index with signed 8-bit vectors. The original records stay intact. The model reads up to 256 tokens per record. Long entries benefit from being split into focused facts.
+4. With a model configured, partial text matches now trigger a second search using local MiniLM and a USearch cosine index with signed 8-bit vectors. Matching concept shortcuts and complete title-term matches skip the second search. For multi-term queries with at least five text candidates, the semantic distance limit widens from 0.68 to 0.90. Weighted reciprocal rank fusion combines the first five results per list, scoring each drawer once per list with weight / (rank + 2), starting at rank one. The text weight is 1 and the semantic weight is 0.75. This can return weaker matches and costs more on uncached queries. The original records stay intact. The model reads up to 256 tokens per record. Long entries benefit from being split into focused facts.
 
 ### Enable on a standalone server
 
@@ -172,44 +176,58 @@ For an existing MCP entry append `"--model", "/path/to/minilm"` to its argument 
 
 ## Benchmarks
 
-**[View the 0.2.1 PDF charts](Kronos.pdf)** · [Project isolation](benchmark_scale.py) · [Hybrid retrieval](benchmark_hybrid.py) · [Smoke test](benchmark.py)
+### How much evidence did Kronos find?
 
-**0.3.0 regression check** · The standalone scale test returned 1,024 correct first matches, zero wrong-project results and 64 of 64 fresh edits. This measures retrieval within one database. The separate [account tests](tests/test_accounts.py) cover isolation. The speed comparisons below are from earlier releases.
+A hit means at least one labeled supporting conversation appeared in the first five results. The stricter all-evidence measure requires every supporting conversation for the question.
 
-### Where the speed comes from
+| LongMemEval-S · 500 questions | Previous Kronos | **Kronos 0.3.1rc1** |
+| --- | ---: | ---: |
+| Relevant first result | 426 / 500 | **444 / 500** |
+| Top five contained at least one supporting conversation | 480 / 500 | **488 / 500** |
+| Top five contained every supporting conversation | 424 / 500 | **440 / 500** |
+| Mean share of relevant sessions retrieved | 91.38% | **93.85%** |
+| Preference questions with a top-five hit | 23 / 30 | **28 / 30** |
 
-For a repeated query, Kronos checks the database generation and can return a cached answer. For a phrase such as `display went dark`, the concept index can find `black screen` without running a neural model. For an unfamiliar question such as *who fixed my car?*, MiniLM can connect it to *a mechanic repaired the automobile*.
+Kronos recovered **8 of 20 previous misses** and retained all 480 previous top-five hits. Preference questions accounted for five of those gains. Twelve questions still had no relevant result in the top five.
 
-The scale test reused the same 128 service and field combinations in eight projects. Each project fit in the 128-entry cache. A persistent Python process searched once, then repeated the queries in shuffled order within each project.
+We used 249 questions to develop the ranking and froze it before running the other 251. On those 251, top-five hits improved from **238 to 241 (96.0%)**. The headline includes both groups. We already knew the earlier overall baseline, so this is a regression evaluation on a public dataset.
 
-| Kronos 0.2.1 | Correct first result | Median | 95th percentile | Wrong-project results |
-| --- | ---: | ---: | ---: | ---: |
-| First pass | 1,024 / 1,024 | 0.3536 ms | 0.7362 ms | 0 |
-| Cached repeats | 1,024 / 1,024 | **0.0285 ms** | **0.0611 ms** | 0 |
+### Why the ranking changed
 
-The median fell **91.9%**. These are in-process lookups, excluding agent and network time. A second connection revised 64 records. The next read returned the replacement and omitted the old record in **64 of 64** cases.
+A question like *Who fixed my car?* can match a parking permit on the word *car*. The previous search could stop there. Kronos now also looks for related wording such as *a mechanic repaired my automobile*. It combines both lists, giving extra weight to memories that rank well in both.
 
-### Finding the right memory with different wording
+The previous run never invoked the semantic model. The new run used it on 497 questions. The change requires the optional model and can increase cold lookup costs. Exact title matches, phrase shortcuts and cached hits can still skip the model.
 
-```text
-Kronos 0.1.1  Text only   ██████████░░░░░░░░░░░░░░░░░░░░░░   10/32
-Kronos 0.2.1  Hybrid      ███████████████████████████████░   31/32
+### Verify the results
+
+[Category totals](evidence/summary.csv) · [Individual outcomes](evidence/questions.csv) · [Ranked session IDs](evidence/rankings.csv) · [Score checker](evidence/verify.py) · [Retrieval runner](benchmark_longmem.py)
+
+Recalculate every count from the published rankings with the Python standard library. This verifies the arithmetic without downloading a model or the dataset.
+
+```sh
+python evidence/verify.py
 ```
 
-The hybrid system answered all 24 development queries and 7 of 8 held-out paraphrases correctly. The 8-bit index agreed with exhaustive full-precision search on all 32 first choices, including the same miss. The first semantic lookup took about **1.1 seconds** to load the model and build the initial index.
+To run retrieval from scratch, install the [semantic dependencies and model](#enable-on-a-standalone-server), then download [longmemeval_s_cleaned.json](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main/longmemeval_s_cleaned.json). Use a new output filename for each run.
 
-### Earlier side-by-side retrieval test
+```sh
+python benchmark_longmem.py --data longmemeval_s_cleaned.json --model /path/to/minilm --output results.jsonl
+```
 
-| Search path | Correct first result | Median warm lookup |
-| --- | ---: | ---: |
-| **Kronos 0.1.1** · indexed text | 24 / 24 | **0.98 ms** |
-| MemPalace 3.12.0 · MiniLM | 24 / 24 | 461.37 ms |
-| Mem0 2.2.1 · MiniLM | 24 / 24 | 451.79 ms |
-| FAISS + MiniLM · component comparison | 24 / 24 | 451.01 ms |
+<details>
+<summary>Dataset, scoring, and reproducibility notes</summary>
 
-> **What this shows** — On eight synthetic records, indexed text answered these familiar queries fastest. All four methods tied on accuracy in both runs. The table uses the first eight warm queries from the second run on one CPU core. The other paths computed embeddings, and Mem0 stored supplied facts directly. FAISS represents an index used by Agent Zero. We did not time the full agent. These historical measurements do not establish a speed advantage for hybrid search on larger collections.
+- The runner checks the dataset SHA-256. Each question gets a fresh database. The 500 histories contain 23,796 candidate sessions in total. Each session becomes one document of user turns. Direct fixture loading preserves duplicate and long documents. Gold IDs, answer labels and assistant messages stay outside the search index.
+- The [previous Kronos source](https://github.com/03x01/Kronos/tree/34913ef15bd9e1abc118877c1a094e95c3ff9897) and the current build used the same questions and session text. The earlier run had the model configured but did not trigger it. Omitting `--model` runs a text-only control.
+- The recorded run reused content-keyed MiniLM vectors computed locally with DirectML on Windows. The runner recomputes vectors and defaults to CPU. The optional `--directml` flag requires an isolated environment with `onnxruntime-directml` as the ONNX Runtime provider. Hardware and approximate search can change close rankings. These timings are unsuitable for latency comparisons.
+- For each row in `rankings.csv`, the space-separated IDs in `gold` are the supporting sessions. The two top-five columns are in rank order. In `questions.csv`, a blank rank means no hit. The checker compares both files against `summary.csv`. The [official dataset](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) supplies the original labels.
+- MemPalace's [raw benchmark](https://github.com/MemPalace/mempalace/blob/main/benchmarks/BENCHMARKS.md) reports 96.6% using ChromaDB and MiniLM. We did not run their software for this comparison.
 
-Kronos draws on project organization from MemPalace, fact retrieval from Mem0 and reusable procedures from Agent Zero. The standalone package implements those ideas with its own command interface, local storage and hybrid search. None of the three systems is required.
+</details>
+
+### Regression checks
+
+All 36 automated tests passed in the release candidate. In a separate [project isolation test](benchmark_scale.py), Kronos ranked the correct record first on 1,024 of 1,024 initial lookups and all 1,024 repeats. There were no wrong-project results, and another connection saw all 64 edits. These are synthetic checks.
 
 ### Concurrent edits
 
