@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
-from kronos.store import Store, fuse_rankings
+from kronos.store import Store, fuse
 
 
 class FusionTests(unittest.TestCase):
@@ -38,10 +38,15 @@ class FusionTests(unittest.TestCase):
         self.assertIn("Permit", self.store.run("recall car park", "demo")[0])
         self.store.vectors.search.assert_not_called()
 
-    def test_dedup_and_two_rankings(self):
-        a, b, c = [dict(id=n) for n in "abc"]
-        self.assertEqual(fuse_rankings([a, b], [b, c]), [b, a, c])
-        self.assertEqual(fuse_rankings([], [c, b]), [c, b])
+    def test_strengths_add_up_across_words_meaning_and_date(self):
+        words = [dict(id="a", words=4.0), dict(id="b", words=2.0)]
+        meaning = [dict(id="b", meaning=0.8, start=7), dict(id="c", meaning=0.4)]
+        ranked = fuse(words, meaning)
+        self.assertEqual([hit["id"] for hit in ranked], ["b", "a", "c"])
+        self.assertEqual(ranked[0]["start"], 7)
+        dated = fuse(words, meaning, lambda key: float(key == "c"))
+        self.assertEqual([hit["id"] for hit in dated], ["b", "c", "a"])
+        self.assertEqual([hit["id"] for hit in fuse([], meaning)], ["b", "c"])
 
     def test_missing_model_does_not_poison_cache(self):
         self.store.vectors.search.side_effect = RuntimeError("unavailable")

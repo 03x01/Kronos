@@ -67,8 +67,23 @@ class HonestTests(unittest.TestCase):
 
     def test_long_question_sharing_two_words_is_not_denied(self):
         task = "which month did my cousin repaint the orchid greenhouse beside the river"
-        self.assertEqual(confidence(task, ["Orchid greenhouse | Painted."], 0.1)[0], "unsure")
-        self.assertEqual(confidence(task, ["Orchid | Watered."], 0.1)[0], "none")
+        two, one = ["Orchid greenhouse | Painted."], ["Orchid | Watered."]
+        self.assertEqual(confidence(task, two, 0.36)[0], "unsure")
+        self.assertEqual(confidence(task, one, 0.3)[0], "none")
+        # Unrelated even in its closest sentence.
+        self.assertEqual(confidence(task, two, 0.1)[0], "none")
+
+    def test_answer_in_other_words_is_never_denied(self):
+        note = ["Dawn service | The first departure leaves the station at 05:10."]
+        self.assertEqual(confidence("morning train depot hours", note, 0.4)[0], "unsure")
+        self.assertEqual(confidence("morning train depot hours", note, 0.2)[0], "none")
+
+    def test_words_scattered_over_a_long_chat_prove_little(self):
+        task = "refund rules for annual plans"
+        near = "Refund rules for annual plans are strict."
+        far = (" filler" * 100).join(["refund", "rules", "annual", "plans"])
+        self.assertEqual(confidence(task, [near], 0.5)[0], "good")
+        self.assertEqual(confidence(task, [far], 0.5)[0], "unsure")
 
     def test_meaning_can_carry_other_wording(self):
         self.assertEqual(
