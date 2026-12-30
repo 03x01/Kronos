@@ -3,8 +3,82 @@
 import re
 
 
+# Words that carry no subject, so finding them in a memory proves nothing.
+GENERIC = set(
+    """a an the in on of to and or for is it its how do does did done i me my mine we
+    our us you your he she his her they them their what who whom whose this that these
+    those are was were be been being am has have had when where which why much many can
+    could will would should with at by from as if not no yes so than then there here
+    about into out up down over after before again any some all more most other own same
+    just now get got go goes give keep kept run runs work works use used uses using call
+    called happen happens happened last first new old one two tell show find know please
+    say said s t""".split()
+)
+
+
 class KronosError(Exception):
     pass
+
+
+def stem(word):
+    if word.endswith("ies") and len(word) > 4:
+        word = word[:-3] + "y"
+    elif word.endswith(("ches", "shes", "sses", "xes")):
+        word = word[:-2]
+    elif word.endswith("s") and not word.endswith("ss") and len(word) > 3:
+        word = word[:-1]
+    for end in ("ing", "ed"):
+        if word.endswith(end) and len(word) - len(end) >= 3:
+            word = word[: -len(end)]
+            if len(word) > 3 and word[-1] == word[-2] and word[-1] not in "aeiouls":
+                word = word[:-1]
+            break
+    return word[:-1] if word.endswith("e") and len(word) > 3 else word
+
+
+def key_words(text):
+    """The words a question is about, as {stem: the word as asked}."""
+    found = {}
+    for word in re.findall(r"\w+", str(text).casefold()):
+        if word not in GENERIC and len(word) > 1:
+            found.setdefault(stem(word), word)
+    return found
+
+
+def confidence(task, texts, top):
+    """Return ("none" | "unsure" | "good", key words that no memory mentions).
+
+    top is the best cosine similarity, or None when no semantic search ran. "none"
+    needs weak words and weak meaning together, and no memory with two key words: a
+    long question can share several words with its answer and still cover under half.
+    Text search alone cannot rule out a memory filed under other words, so it never
+    goes below "unsure".
+    """
+    words = key_words(task)
+    if not texts:
+        return "none", list(words.values())
+    if not words:
+        return ("good" if top is None or top >= 0.35 else "unsure"), []
+    stems = [
+        {stem(w) for w in re.findall(r"\w+", str(text).casefold())} for text in texts
+    ]
+    shared = max(len(words.keys() & s) for s in stems)
+    best = shared / len(words)
+    seen = set().union(*stems)
+    missing = [word for key, word in words.items() if key not in seen]
+    if (
+        top is not None
+        and shared < 2
+        and ((best < 0.5 and top < 0.35) or (best <= 0.5 and top < 0.20))
+    ):
+        return "none", missing
+    if best == 1 and any(c.isdigit() for word in words for c in word):
+        return "good", missing  # an exact ID, address or version
+    if best < 0.5 or (best == 0.5 and (top is None or top < 0.65)):
+        return "unsure", missing
+    if top is not None and top < 0.35 and best < 1:
+        return "unsure", missing
+    return "good", missing
 
 
 class Commands:

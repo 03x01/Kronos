@@ -60,6 +60,7 @@ class LocalVectors:
             return avg / np.maximum(np.linalg.norm(avg, axis=1, keepdims=True), 1e-9)
 
     def search(self, query, db, scope, params, generation, *, max_distance=0.68):
+        """Return (id, wing, room, content, distance) rows, nearest first."""
         import numpy as np
         from usearch.index import Index
 
@@ -118,5 +119,5 @@ class LocalVectors:
                     dict(params, n=int(n)),
                 ).fetchone()
                 if row:
-                    found.append(row)
+                    found.append((*row, float(distance)))
             return found

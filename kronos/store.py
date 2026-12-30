@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from threading import RLock
 
-from .core import Commands, KronosError
+from .core import Commands, KronosError, confidence
 from .routing import CONCEPTS, FILLER, Recent, canonical, concept
 
 SCHEMA = """
@@ -111,6 +111,7 @@ class Request(Commands):
 
     def kronos_save(self, args):
         key = "drawer_" + uuid.uuid4().hex
+        earlier = self.same_title(args["wing"], args["room"], args["content"])
         values = (key, args["wing"], args["room"], args["content"])
         try:
             self.db.execute(
@@ -119,7 +120,38 @@ class Request(Commands):
             )
         except sqlite3.IntegrityError:
             return "Not saved: identical active memory in this room.", False
-        return "Saved as " + key, False
+        # The new ID stays the last word of the reply for callers that read it there.
+        note = (
+            f"{earlier} is current under the same title. If this replaces it, use "
+            f"correct {earlier} {key} REASON.\n"
+            if earlier
+            else ""
+        )
+        return note + "Saved as " + key, False
+
+    def same_title(self, wing, room, content, after=0):
+        """Newest current memory with this title in the room, saved after a given row."""
+        title = content.partition("\n")[0]
+        # The bounds hold exactly the texts that start with title and a line break,
+        # so SQLite can answer from the (wing, room, content) index.
+        row = self.db.execute(
+            """SELECT drawer_id FROM memories WHERE wing=? AND room=? AND content>=?
+            AND content<? AND successor IS NULL AND rowid>? ORDER BY rowid DESC LIMIT 1""",
+            (wing, room, title + "\n", title + "\x0b", after),
+        ).fetchone()
+        return row[0] if row else None
+
+    def newer_note(self, hit):
+        row = self.db.execute(
+            "SELECT rowid FROM memories WHERE drawer_id=?", (hit["id"],)
+        ).fetchone()
+        newer = row and self.same_title(hit["wing"], hit["room"], hit["text"], row[0])
+        return (
+            f"OLDER NOTE: {newer} is newer under the same title. Where they differ, "
+            "trust the newer one.\n"
+            if newer
+            else ""
+        )
 
     def revise(self, old, row, content, reason):
         # The write transaction already holds SQLite's reserved lock. Do not
@@ -227,6 +259,7 @@ class Request(Commands):
             ]
 
         ranked = hits(rows)
+        top = None  # best cosine similarity, when a semantic search ran
         if not concept_hit:
             ranked = self.hybrid_hits(args["task"], ranked)
         if self.store.vectors and not concept_hit:
@@ -251,19 +284,46 @@ class Request(Commands):
                         if len(ranked) >= 5 and len(informative) > 1
                         else 0.68,
                     )
+                    # Nothing within the distance limit is evidence of absence too.
+                    top = 0.0
                     if nearby:
                         ranked = fuse_rankings(ranked, hits(nearby))
+                        near = [r[4] for r in nearby if len(r) > 4]
+                        top = 1 - min(near) if near else None
                 except (ImportError, OSError, RuntimeError, ValueError) as exc:
                     logging.warning(
                         "Kronos semantic lookup unavailable (%s), using text search",
                         type(exc).__name__,
                     )
                     key = None
+        shown = [h for h in ranked[:5] if not h["old"]]
+        verdict, missing = (
+            ("good", [])
+            if concept_hit
+            else confidence(args["task"], [h["text"] for h in shown], top)
+        )
+        # IDs and their order never depend on the verdict. Only the wording does.
         lines = [
-            f"{h['wing']}/{h['room']} {h['id']}\n{h['text'][:1200]}"
-            for h in ranked[:5]
-            if not h["old"]
+            f"{h['wing']}/{h['room']} {h['id']}\n"
+            + (
+                "(unrelated text left out)"
+                if verdict == "none"
+                else self.newer_note(h) + h["text"][:1200]
+            )
+            for h in shown
         ]
+        head = {
+            "none": "Kronos has no memory about this. Say you don't know. "
+            "Do not answer from the nearest memories, listed by ID only.",
+            "unsure": "Not sure. These are only loosely related. "
+            "If the text does not state the answer, say you don't know.",
+        }.get(verdict)
+        if lines and missing:
+            head = (head + "\n" if head else "") + (
+                "Not mentioned in these memories: " + ", ".join(missing[:8]) + "."
+            )
+        if lines and head:
+            lines.insert(0, head)
         result = "\n\n".join(lines) or "No matching memories."
         if key and lines and (not code or concept_hit):
             self.store.cache.put(key, result)
