@@ -4,13 +4,13 @@
 
 **Developed by sigh**  ·  `v0.4.0rc1`  ·  `Python 3.11+`  ·  `SQLite FTS5`  ·  `MCP over stdio`
 
-[Quick start](#quick-start) · [Accounts & panel](#multiple-users-and-applications) · [Connect agents](#connect-agents) · [Agent rules](AGENT_RULES.md) · [Benchmarks](#benchmarks) · [0.3.1 report (PDF)](Kronos.pdf)
+[Quick start](#quick-start) · [Accounts & panel](#multiple-users-and-applications) · [Connect agents](#connect-agents) · [Agent rules](AGENT_RULES.md) · [Benchmarks](#benchmarks) · [0.4.0rc1 report (PDF)](Kronos.pdf)
 
 One agent learns when backups run. A second asks about the snapshot schedule. A third corrects the time. Kronos lets all three work from the same local database, keeps the earlier answer in history, and rejects edits based on a superseded record.
 
 ## 99.8% on LongMemEval-S
 
-Kronos found a supporting conversation in the first five results for **499 of 500 questions**, up from 488 in 0.3.2rc1. It runs locally and calls no language model.
+Kronos found a supporting conversation in the first five results for **499 of 500 questions**, up from 488 in 0.3.2rc1. It runs locally and calls no large language model.
 
 ![Questions missed out of 500. Kronos 0.4.0rc1 missed 1, MemPalace raw reported 17, and Kronos 0.3.2rc1 missed 12.](evidence/recall.svg)
 
