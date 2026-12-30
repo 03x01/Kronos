@@ -50,6 +50,17 @@ CONCEPTS = {
 FILLER = set(
     "a an the is my it how when where did does do what why can i we our about tell me please find fix troubleshoot on was are for has have to".split()
 )
+# Left out of the word search when a question has anything more specific to offer.
+SMALL_TALK = FILLER | set(
+    """at in by of from with as into under over through and or me had that few were many
+    much any there would which be some them you mentioned could more each remind should
+    get give one total number using ago before after than these those previous exactly
+    s t ve ll re d m been being this am will just so if not but also they he she his her
+    their its your us who whom whose lately recently currently now going back
+    conversation chat discussed talked said told asked wondering wanted want confirm
+    think thinking feel feeling day days week weeks month months year years last past two
+    three four five six seven eight nine ten""".split()
+)
 
 
 def canonical(text):

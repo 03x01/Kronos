@@ -1,9 +1,48 @@
 """Offline MiniLM adapter for preinstalled ONNX weights, loaded only on demand."""
 
+import re
 from pathlib import Path
 from threading import Lock
 
 from .routing import Recent
+
+
+_END = re.compile(r"(?<=[.!?])[\"')\]]*\s+|\n+")
+_BREAK = re.compile(r"\n[^\S\n]*\n")
+_ME = re.compile(r"\b(?:i|i'm|i've|i'd|i'll|my|me|mine|we|our)\b", re.IGNORECASE)
+OWN_WORDS = 1.15  # a question about "me" favours sentences written in the first person
+POOL = 60  # memories compared per lookup
+
+
+def sentences(text):
+    """Yield (offset, sentence). A remark too short to stand alone joins the next one.
+
+    A blank line ends a message or paragraph, so nothing is joined across it.
+    """
+    held, held_at, offset = "", 0, 0
+    pieces = []
+    for end in _END.finditer(text):
+        pieces.append((offset, text[offset : end.start()], _BREAK.search(end[0])))
+        offset = end.end()
+    pieces.append((offset, text[offset:], True))
+    for at, raw, last in pieces:
+        part = raw.strip()
+        at += len(raw) - len(raw.lstrip())
+        if held:
+            part, at = (held + " " + part).strip(), held_at
+            held = ""
+        if len(part) < 30 and not last:
+            held, held_at = part, at
+            continue
+        while len(part) > 400:
+            cut = part.rfind(" ", 200, 400)
+            cut = 400 if cut < 0 else cut
+            yield at, part[:cut]
+            rest = part[cut:].lstrip()
+            at += len(part) - len(rest)
+            part = rest
+        if part:
+            yield at, part
 
 
 class LocalVectors:
@@ -59,65 +98,103 @@ class LocalVectors:
             avg = (output * mask).sum(axis=1) / np.maximum(mask.sum(axis=1), 1)
             return avg / np.maximum(np.linalg.norm(avg, axis=1, keepdims=True), 1e-9)
 
-    def search(self, query, db, scope, params, generation, *, max_distance=0.68):
-        """Return (id, wing, room, content, distance) rows, nearest first."""
+    def index(self, db, scope, params, generation):
+        """Embed new sentences of one scope and return its vectors, one byte per value."""
         import numpy as np
-        from usearch.index import Index
 
         # Each scope is indexed separately. Only changed rows need new embeddings.
-        with self.index_lock:
-            key = (params["wing"], params["room"])
-            state = self.indexes.get(key)
-            if state is None:
-                state = {
-                    "index": Index(
-                        ndim=384, dtype="i8", metric="cos", expansion_search=80
-                    ),
-                    "ids": {},
-                    "generation": None,
-                }
-            index = state["index"]
-            if generation != state["generation"]:
-                active = dict(
-                    db.execute(
-                        "SELECT rowid,drawer_id FROM memories WHERE successor IS NULL"
-                        + scope,
-                        params,
-                    )
+        key = (params["wing"], params["room"])
+        state = self.indexes.get(key)
+        if state and state["generation"] == generation:
+            return state
+        known = state["memories"] if state else {}
+        active = db.execute(
+            "SELECT rowid,drawer_id FROM memories WHERE successor IS NULL" + scope,
+            params,
+        ).fetchall()
+        memories, waiting = {}, []
+        for n, identity in active:
+            if n in known and known[n][0] == identity:
+                memories[n] = known[n]
+                continue
+            text = db.execute(
+                "SELECT content FROM memories WHERE rowid=?", (n,)
+            ).fetchone()[0]
+            parts = list(sentences(text))
+            if parts:
+                memories[n] = (
+                    identity,
+                    np.zeros((len(parts), 384), dtype=np.int8),
+                    [start for start, _ in parts],
+                    np.array([bool(_ME.search(part)) for _, part in parts]),
                 )
-                for n, identity in list(state["ids"].items()):
-                    if active.get(n) != identity:
-                        index.remove(n)
-                        del state["ids"][n]
-                pending = [n for n in active if n not in state["ids"]]
-                for offset in range(0, len(pending), 8):
-                    ids = pending[offset : offset + 8]
-                    docs = [
-                        db.execute(
-                            "SELECT content FROM memories WHERE rowid=?", (n,)
-                        ).fetchone()[0]
-                        for n in ids
-                    ]
-                    index.add(
-                        np.asarray(ids, dtype=np.uint64), self.encode(docs), threads=1
-                    )
-                    state["ids"].update((n, active[n]) for n in ids)
-                state["generation"] = generation
-                self.indexes.put(key, state)
-            if not state["ids"]:
-                return []
-            matches = index.search(
-                self.encode([query])[0], count=min(5, len(state["ids"])), threads=1
-            )
-            found = []
-            for n, distance in zip(matches.keys, matches.distances):
-                if float(distance) > max_distance:
-                    continue
-                row = db.execute(
-                    "SELECT drawer_id,wing,room,content FROM memories WHERE rowid=:n AND successor IS NULL"
-                    + scope,
-                    dict(params, n=int(n)),
-                ).fetchone()
-                if row:
-                    found.append((*row, float(distance)))
-            return found
+                waiting += [(n, i, part) for i, (_, part) in enumerate(parts)]
+        # Similar lengths together waste less padding. The old index stays valid if a
+        # batch fails, because the new one replaces it only when complete.
+        waiting.sort(key=lambda item: len(item[2]))
+        for at in range(0, len(waiting), 16):
+            batch = waiting[at : at + 16]
+            vectors = np.rint(self.encode([part for _, _, part in batch]) * 127)
+            for (n, i, _), vector in zip(batch, vectors.clip(-127, 127)):
+                memories[n][1][i] = vector
+        sizes = [len(m[1]) for m in memories.values()]
+        state = {
+            "generation": generation,
+            "memories": memories,
+            "rows": list(memories),
+            "first": np.cumsum([0, *sizes])[:-1],
+            "sizes": sizes,
+            "vectors": np.concatenate([m[1] for m in memories.values()])
+            if memories
+            else None,
+            "me": np.concatenate([m[3] for m in memories.values()])
+            if memories
+            else None,
+        }
+        self.indexes.put(key, state)
+        return state
+
+    def search(
+        self, query, db, scope, params, generation, *, max_distance=0.90, keep=()
+    ):
+        """Compare the query with every sentence and keep the best one per memory.
+
+        Return (id, wing, room, content, distance, offset, strength) rows, strongest
+        first. IDs in keep are always scored, even beyond max_distance.
+        """
+        import numpy as np
+
+        with self.index_lock:
+            state = self.index(db, scope, params, generation)
+        if state["vectors"] is None:
+            return []
+        wanted = self.encode([query])[0].astype(np.float32) / 127
+        # An exact scan. Many sentences of one memory never crowd out other memories.
+        similarity = np.concatenate(
+            [
+                state["vectors"][at : at + 65536].astype(np.float32) @ wanted
+                for at in range(0, len(state["vectors"]), 65536)
+            ]
+        )
+        strength = similarity
+        if _ME.search(query):
+            strength = similarity * np.where(state["me"], OWN_WORDS, 1)
+        closest = np.maximum.reduceat(similarity, state["first"])
+        strongest = np.maximum.reduceat(strength, state["first"])
+        keep, found = set(keep), []
+        for place, i in enumerate(np.argsort(-strongest, kind="stable")):
+            n = state["rows"][i]
+            identity, _, starts, _ = state["memories"][n]
+            distance = 1 - float(closest[i])
+            if identity not in keep and (place >= POOL or distance > max_distance):
+                continue
+            row = db.execute(
+                "SELECT drawer_id,wing,room,content FROM memories WHERE rowid=:n AND successor IS NULL"
+                + scope,
+                dict(params, n=n),
+            ).fetchone()
+            if row and row[0] == identity:
+                first = state["first"][i]
+                best = int(np.argmax(strength[first : first + state["sizes"][i]]))
+                found.append((*row, distance, starts[best], float(strongest[i])))
+        return found

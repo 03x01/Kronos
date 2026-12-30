@@ -48,7 +48,7 @@ def remote(config, args):
                 dict(
                     protocolVersion="2025-06-18",
                     capabilities={},
-                    clientInfo=dict(name="Kronos CLI", version="0.3.2rc1"),
+                    clientInfo=dict(name="Kronos CLI", version="0.4.0rc1"),
                 ),
                 1,
             )

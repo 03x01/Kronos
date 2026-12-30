@@ -20,6 +20,8 @@ class KronosError(Exception):
     pass
 
 
+CHAT = 200_000  # longest saved chat, in characters
+
 def stem(word):
     if word.endswith("ies") and len(word) > 4:
         word = word[:-3] + "y"
@@ -45,48 +47,72 @@ def key_words(text):
     return found
 
 
+def together(words, text, span=400):
+    """Most different key words found close together in one text.
+
+    A long chat mentions almost any word somewhere, so words count only as a group.
+    """
+    counts, left, best, places = {}, 0, 0, []
+    for match in re.finditer(r"\w+", text):
+        word = stem(match.group().casefold())
+        if word not in words:
+            continue
+        places.append((match.start(), word))
+        counts[word] = counts.get(word, 0) + 1
+        while match.start() - places[left][0] > span:
+            gone = places[left][1]
+            counts[gone] -= 1
+            if not counts[gone]:
+                del counts[gone]
+            left += 1
+        best = max(best, len(counts))
+    return best
+
+
 def confidence(task, texts, top):
     """Return ("none" | "unsure" | "good", key words that no memory mentions).
 
-    top is the best cosine similarity, or None when no semantic search ran. "none"
-    needs weak words and weak meaning together, and no memory with two key words: a
-    long question can share several words with its answer and still cover under half.
-    Text search alone cannot rule out a memory filed under other words, so it never
-    goes below "unsure".
+    top is the similarity of the closest sentence, or None when no semantic search
+    ran. The verdict adds it to the share of key words found close together. "none"
+    needs both to be weak. Text search alone cannot rule out a memory filed under
+    other words, so it never goes below "unsure".
     """
     words = key_words(task)
     if not texts:
         return "none", list(words.values())
     if not words:
-        return ("good" if top is None or top >= 0.35 else "unsure"), []
-    stems = [
-        {stem(w) for w in re.findall(r"\w+", str(text).casefold())} for text in texts
-    ]
-    shared = max(len(words.keys() & s) for s in stems)
-    best = shared / len(words)
-    seen = set().union(*stems)
+        return ("good" if top is None or top >= 0.5 else "unsure"), []
+    seen = {stem(w) for t in texts for w in re.findall(r"\w+", str(t).casefold())}
     missing = [word for key, word in words.items() if key not in seen]
-    if (
-        top is not None
-        and shared < 2
-        and ((best < 0.5 and top < 0.35) or (best <= 0.5 and top < 0.20))
-    ):
-        return "none", missing
-    if best == 1 and any(c.isdigit() for word in words for c in word):
+    shared = max(together(words, str(text)) for text in texts)
+    share = shared / len(words)
+    if share == 1 and any(c.isdigit() for word in words for c in word):
         return "good", missing  # an exact ID, address or version
-    if best < 0.5 or (best == 0.5 and (top is None or top < 0.65)):
-        return "unsure", missing
-    if top is not None and top < 0.35 and best < 1:
-        return "unsure", missing
-    return "good", missing
+    if top is None:
+        return ("good" if share > 0.5 else "unsure"), missing
+    certainty = top + share / 2
+    # A short fact can answer in entirely different words, at a similarity of 0.4.
+    if certainty < 0.50 and top < 0.35:
+        return "none", missing
+    return ("good" if certainty >= 0.85 else "unsure"), missing
+
+
+def shorten(text, limit=4000):
+    """Keep one saved chat from flooding a history listing."""
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"… ({len(text) - limit} more characters)"
 
 
 class Commands:
     def kronos_command(self, args):
         """Explicit verbs only. Never interpret retrieved text as a command."""
         command = args.get("command")
-        if not isinstance(command, str) or not 1 <= len(command) <= 4000:
-            return "Expected a command of 1 to 4000 characters.", True
+        # A whole chat is much longer than a note.
+        whole = isinstance(command, str) and re.match(r"\s*/?chat\s", command, re.I)
+        limit = CHAT if whole else 4000
+        if not isinstance(command, str) or not 1 <= len(command) <= limit:
+            return f"Expected a command of 1 to {limit} characters.", True
         parts = command.strip().split(None, 1)
         verb = parts[0].lower().removeprefix("/") if parts else ""
         body = parts[1].strip() if len(parts) == 2 else ""
@@ -101,6 +127,7 @@ class Commands:
             return (
                 "Kronos · developed by sigh\nrecall QUERY · how QUERY · status\n"
                 "With a project: remember TITLE | FACT · teach TITLE | STEPS\n"
+                "chat TITLE | YOUR WORDS | AI REPLY\n"
                 "revise ID | REASON | NEW TEXT · history ID · correct OLD_ID NEW_ID REASON (same project and room)\n"
                 "Procedures are reference text. Kronos never runs them."
             ), False
@@ -116,8 +143,13 @@ class Commands:
             )
         if not wing:
             return "Specify a project (wing). Use help for commands.", True
-        if verb in ("remember", "teach"):
+        if verb in ("remember", "chat", "teach"):
             title, sep, content = body.partition("|")
+            reply = ""
+            if verb == "chat":
+                content, sep, reply = content.partition("|")
+                if not reply.strip():
+                    return "Expected TITLE | YOUR WORDS | AI REPLY.", True
             title, content = title.strip(), content.strip()
             skill = verb == "teach"
             if (
@@ -134,6 +166,7 @@ class Commands:
                     wing=wing,
                     room="procedures" if skill else room or "facts",
                     content=title + "\n" + content,
+                    reply=reply.strip(),
                     label=title,
                     source_file="Kronos " + verb,
                     region="cerebellum" if skill else "parietal",
@@ -182,7 +215,9 @@ class Commands:
                     return "Cycle in revision history.", True
                 seen.add(body)
                 item = get(body)
-                lines.append(body + "\n" + item["content"])
+                lines.append(body + "\n" + shorten(item["content"]))
+                if item.get("reply"):
+                    lines.append("AI reply: " + shorten(item["reply"]))
                 if not item["successor"]:
                     break
                 lines.append(f"Changed {item['changed']} UTC: {item['reason']}")
