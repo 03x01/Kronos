@@ -78,7 +78,10 @@ def run(model=None, old=False, unseen=False):
                         before = perf_counter()
                         reply, err = store.run("recall " + qs[n], "lab")
                         times.append((perf_counter() - before) * 1000)
-                        if err or docs[n] not in reply.split("\n\n")[0]:
+                        first = next(
+                            (b for b in reply.split("\n\n") if b.startswith("lab/")), ""
+                        )
+                        if err or docs[n] not in first:
                             misses.append(n)
                     print(
                         phase,
@@ -91,26 +94,21 @@ def run(model=None, old=False, unseen=False):
                     )
             if model and not old:
                 import numpy as np
-                from usearch.index import Index
 
                 encoder = store.vectors
                 vectors = encoder.encode(docs)
                 query = encoder.encode(qs)
                 exact = np.argmax(query @ vectors.T, axis=1)
-                for precision in ("f32", "i8"):
-                    index = Index(
-                        ndim=384, dtype=precision, metric="cos", expansion_search=80
-                    )
-                    index.add(np.arange(len(docs), dtype=np.uint64), vectors, threads=1)
-                    ranks = index.search(query, count=1, threads=1).keys.reshape(-1)
-                    print(
-                        precision,
-                        "agree",
-                        int(sum(ranks == exact)),
-                        len(qs),
-                        "top1",
-                        int(sum(ranks == np.arange(len(qs)))),
-                    )
+                stored = np.rint(vectors * 127).astype(np.int8)
+                ranks = np.argmax(query @ stored.T.astype(np.float32), axis=1)
+                print(
+                    "one byte per value agrees with four:",
+                    int(sum(ranks == exact)),
+                    "of",
+                    len(qs),
+                    "top1",
+                    int(sum(ranks == np.arange(len(qs)))),
+                )
         finally:
             if not old:
                 store.close()

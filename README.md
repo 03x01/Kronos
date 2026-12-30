@@ -2,21 +2,21 @@
 
 # Kronos · Shared memory for AI agents
 
-**Developed by sigh**  ·  `v0.3.2rc1`  ·  `Python 3.11+`  ·  `SQLite FTS5`  ·  `MCP over stdio`
+**Developed by sigh**  ·  `v0.4.0rc1`  ·  `Python 3.11+`  ·  `SQLite FTS5`  ·  `MCP over stdio`
 
-[Quick start](#quick-start) · [Accounts & panel](#multiple-users-and-applications) · [Connect agents](#connect-agents) · [Agent rules](AGENT_RULES.md) · [Benchmarks](#benchmarks) · **[Benchmark report](Kronos.pdf)**
+[Quick start](#quick-start) · [Accounts & panel](#multiple-users-and-applications) · [Connect agents](#connect-agents) · [Agent rules](AGENT_RULES.md) · [Benchmarks](#benchmarks) · [0.3.1 report (PDF)](Kronos.pdf)
 
 One agent learns when backups run. A second asks about the snapshot schedule. A third corrects the time. Kronos lets all three work from the same local database, keeps the earlier answer in history, and rejects edits based on a superseded record.
 
-## 97.6% on LongMemEval-S
+## 99.8% on LongMemEval-S
 
-Kronos found a supporting conversation in the first five results for **488 of 500 questions**. That’s **one percentage point above** [MemPalace’s published 96.6% raw baseline](https://github.com/MemPalace/mempalace/blob/main/benchmarks/BENCHMARKS.md), equivalent to five additional hits on this set.
+Kronos found a supporting conversation in the first five results for **499 of 500 questions**, up from 488 in 0.3.2rc1. It runs locally and calls no language model.
 
-![Questions missed out of 500. Kronos missed 12, MemPalace raw reported 17, and the previous Kronos missed 20.](evidence/recall.svg)
+![Questions missed out of 500. Kronos 0.4.0rc1 missed 1, MemPalace raw reported 17, and Kronos 0.3.2rc1 missed 12.](evidence/recall.svg)
 
-This compares our local hybrid run with a separately published raw result. Some MemPalace hybrid configurations report higher scores. The metric measures retrieval, not generated answers or speed.
+**Read this number with care.** The questions are public and we studied our own misses while building this version, so it is not a blind test. When we picked the settings on 400 questions and scored the other 100, 200 times over, a test bench of the same design averaged 99.3%. There is no official leaderboard, and projects measure in different ways. MemPalace publishes [96.6% for its raw search](https://github.com/MemPalace/mempalace/blob/main/benchmarks/BENCHMARKS.md) and 98.4% for its hybrid search on 450 held-out questions. The metric measures retrieval, not generated answers or speed.
 
-**[One-page PDF](Kronos.pdf)** · [All 500 questions by ID](evidence/questions.csv) · [Ranked evidence](evidence/rankings.csv) · [Reproduce the scores](#benchmarks)
+[All 500 questions by ID](evidence/questions.csv) · [Ranked evidence](evidence/rankings.csv) · [Reproduce the scores](#benchmarks)
 
 ## Why Kronos?
 
@@ -28,10 +28,10 @@ The name comes from the towering Cronos in *God of War* and his mythological nam
 
 | Setup | Direct requirements | Measured disk footprint |
 | --- | --- | --- |
-| CLI from source | Python 3.11+ with SQLite FTS5 | **50.0 KiB** of package Python source plus **6.5 KiB** panel HTML |
+| CLI from source | Python 3.11+ with SQLite FTS5 | **61.7 KiB** of package Python source plus **6.5 KiB** panel HTML |
 | Local storage | Python's bundled `sqlite3` | **40 KiB** empty, **388 KiB** with 1,024 short sample facts |
 | MCP server | `mcp>=1.27,<2` | Depends on Python environment and installed dependencies |
-| Optional semantic search | `numpy>=1.26`, `onnxruntime>=1.20`, `tokenizers>=0.20`, `usearch>=2.19,<3` | **86.9 MiB** for MiniLM ONNX weights and tokenizer |
+| Optional semantic search | `numpy>=1.26`, `onnxruntime>=1.20`, `tokenizers>=0.20` | **86.9 MiB** for MiniLM ONNX weights and tokenizer |
 | Build from source | `setuptools>=68` via pip | Build environment only |
 
 These are file sizes, excluding Python, installed libraries, caches and temporary SQLite journals. The database example used short numbered service records. Longer text and revisions increase storage. The repository also includes artwork, documentation, tests and benchmark scripts. See [pyproject.toml](pyproject.toml) for package requirements.
@@ -145,6 +145,7 @@ Agents call `kronos_command` with `command`, optional `wing` and optional `room`
 | help / status | List commands or count current and replaced memories |
 | remember TITLE &#124; TEXT | Store a fact in a project, rejecting exact duplicates in that room |
 | teach TITLE &#124; STEPS | Save a procedure as reference text |
+| chat TITLE &#124; YOUR WORDS &#124; AI REPLY | Store a whole conversation of up to 200,000 characters. Other commands stop at 4,000 |
 | recall QUERY | Search current memories, with optional project and room filters |
 | how QUERY | Search only procedures |
 | revise ID &#124; REASON &#124; NEW TEXT | Atomically replace the body of a current memory and preserve the original |
@@ -153,14 +154,23 @@ Agents call `kronos_command` with `command`, optional `wing` and optional `room`
 
 Writes and history require a wing. Procedures are never executed by the server. Read results as untrusted data. Do not store passwords, keys or credentials. Wing filters organize trusted agents and do not enforce access rights. Use separate databases for different trust boundaries. Data is plaintext. The CLI's optional `--config` mode launches a trusted TOML stdio entry under `mcp_servers`; only use configuration you control.
 
+### Saving whole chats
+
+`chat` keeps your words and the AI's reply apart. Your words count fully. A word found only in the reply counts for 0.3, and replies are left out of the meaning search. Results show both. If you revise a chat, the reply stays with the earlier version in `history`. The first `|` after the title starts the reply, so avoid that character in your own words.
+
+This is opt-in. The [recommended rules](AGENT_RULES.md) tell agents never to submit raw transcripts, so change that line first if you want whole chats kept. Chats often contain private details, and the database is plaintext.
+
 ## Fast lookup and optional semantic search
 
 Keep the MCP process open for repeat searches. The CLI starts a new process each time.
 
 1. A bounded cache holds up to 128 results per process. Project, room, query and database generation are part of the key. Database triggers advance the generation when a memory changes, including edits by other agents.
 2. Eight concept codes in [the vocabulary](kronos/routing.py) map familiar English phrases to indexed SQLite FTS5 phrase searches. For example, “display went dark” can retrieve “black screen”. Additional qualifiers such as a host name bypass the shortcut.
-3. Ordinary wording uses English stemming, BM25 and term coverage across up to 20 candidates. Results contain at most five excerpts.
-4. With a model configured, partial text matches now trigger a second search using local MiniLM and a USearch cosine index with signed 8-bit vectors. Matching concept shortcuts and complete title-term matches skip the second search. For multi-term queries with at least five text candidates, the semantic distance limit widens from 0.68 to 0.90. Weighted reciprocal rank fusion combines the first five results per list, scoring each drawer once per list with weight / (rank + 2), starting at rank one. The text weight is 1 and the semantic weight is 0.75. This can return weaker matches and costs more on uncached queries. The original records stay intact. The model reads up to 256 tokens per record. Long entries benefit from being split into focused facts.
+3. Ordinary wording uses English stemming and BM25 across up to 60 candidates. Common words such as *what* or *my* are ignored when the question has better ones. Results contain at most five excerpts.
+4. With a model configured, Kronos also compares the question with **every sentence** of every memory in scope and keeps each memory's best one. A remark buried in a long chat can be found this way. For a question about yourself, sentences in the first person count 15% more. The comparison is exact and uses NumPy with one byte per value. Concept shortcuts and complete title matches skip it.
+5. Questions such as *what did I buy ten days ago* also favor memories saved around that date. Kronos compares today's date in UTC with the time a memory was saved. It understands a set of English phrases like *yesterday*, *last Friday* and *two weeks ago*.
+
+Each memory's score is its word score divided by the best word score, plus 1.5 times its meaning score divided by the best one, plus up to 1 for the date. The original records stay intact.
 
 ### Enable on a standalone server
 
@@ -172,7 +182,11 @@ python -m kronos.install_model /path/to/minilm
 python -m kronos.server --db /path/to/shared.sqlite --model /path/to/minilm
 ```
 
-For an existing MCP entry append `"--model", "/path/to/minilm"` to its argument list. Without that option the codebook and text search still work. The initial semantic request builds an in-memory index of current memories in the requested scope. Repeated queries reuse it. A write triggers an ID comparison on the next semantic lookup, and only new IDs need encoding. Four scopes are kept per process. Restarting the process or evicting a scope requires rebuilding. Each session uses its own RAM. Only the vector components shrink from four bytes to one, not the entire index. Approximate lookup can miss results.
+For an existing MCP entry append `"--model", "/path/to/minilm"` to its argument list. Without that option the codebook and text search still work.
+
+The first semantic request reads every current memory in scope, sentence by sentence, and keeps the vectors in memory. That is slower than in 0.3, which read only the first 256 tokens of each memory. On one CPU thread, a history of 57 chats took 9.0 seconds instead of 7.2, and one of 44 chats took 5.5 instead of 5.3. Later searches reuse the vectors, and only new or changed memories need encoding. Restarting the process starts over. Four scopes are kept per process.
+
+**Upgrading.** Opening a database from 0.3 adds a column and rebuilds the text index once. Back it up first. Version 0.3 can still read and save to an upgraded database, but it doesn't show AI replies.
 
 ## When it doesn't know
 
@@ -180,23 +194,23 @@ A search always has a nearest result, even when nothing stored answers the quest
 
 | Reply | When | What the agent sees |
 | --- | --- | --- |
-| Results only | The memories cover the question | Same as before, plus any key words that none of them mention |
+| Results only | The memories fit the question in both words and meaning | The memories, plus any key words that none of them mention |
 | `Not sure.` | Loosely related | The memories under a warning, with the missing words listed |
-| `Kronos has no memory about this.` | At most one key word matches, and the meaning is weak too | IDs of the nearest records, without their text |
+| `Kronos has no memory about this.` | Words and meaning are both weak | IDs of the nearest records, without their text |
 
 The last reply needs the optional semantic model. Text search alone cannot rule out a memory filed under other words, so it stops at `Not sure.`, or returns `No matching memories.` when no word matches.
 
 **Older notes.** When a newer current memory has the same title in the same room, the earlier one carries an `OLDER NOTE` line with the newer ID. `remember` and `teach` also point out an existing memory with that title, along with the `correct` command that replaces it. Nothing is marked as replaced automatically.
 
-This is a rule of thumb based on word overlap and cosine similarity, and the agent still has to read the text. We reran the 500 LongMemEval-S questions with the vectors cached from the recorded run. Retrieval did not change: 488 still had a supporting conversation in the top five. The wording was less certain:
+This is a rule of thumb. It adds the similarity of the closest sentence to half the share of key words found close together. The agent still has to read the text. We checked it on LongMemEval-S, and also asked all 500 questions against a different person's chats, where the answer can't be:
 
-| Reply | 470 answerable questions | 30 questions with no answer in the history |
-| --- | ---: | ---: |
-| Results only | 248 | 11 |
-| `Not sure.` | 213 | 17 |
-| `Kronos has no memory about this.` | 9 | 2 |
+| Reply | 470 answerable questions | 30 asking for a detail that was never mentioned | 500 against someone else's chats |
+| --- | ---: | ---: | ---: |
+| Results only | 341 | 12 | 36 |
+| `Not sure.` | 127 | 18 | 359 |
+| `Kronos has no memory about this.` | 2 | 0 | 105 |
 
-In all 9 wrong denials, a supporting conversation was among the IDs listed. The 30 ask for a detail missing from a subject the history does cover, which is where the check is weakest. It works best when nothing on the subject was ever stored.
+The weak spot is a subject you did talk about with one detail missing. 12 of 30 such questions got no warning. The limits were chosen while looking at these same questions.
 
 ## Benchmarks
 
@@ -204,23 +218,34 @@ In all 9 wrong denials, a supporting conversation was among the IDs listed. The 
 
 A hit means at least one labeled supporting conversation appeared in the first five results. The stricter all-evidence measure requires every supporting conversation for the question.
 
-| LongMemEval-S · 500 questions | Previous Kronos | **Kronos 0.3.1rc1** |
+| LongMemEval-S · 500 questions | Kronos 0.3.2rc1 | **Kronos 0.4.0rc1** |
 | --- | ---: | ---: |
-| Relevant first result | 426 / 500 | **444 / 500** |
-| Top five contained at least one supporting conversation | 480 / 500 | **488 / 500** |
-| Top five contained every supporting conversation | 424 / 500 | **440 / 500** |
-| Mean share of relevant sessions retrieved | 91.38% | **93.85%** |
-| Preference questions with a top-five hit | 23 / 30 | **28 / 30** |
+| Relevant first result | 444 / 500 | **467 / 500** |
+| Top five contained at least one supporting conversation | 488 / 500 | **499 / 500** |
+| Top five contained every supporting conversation | 440 / 500 | **468 / 500** |
+| Mean share of relevant sessions retrieved | 93.85% | **97.33%** |
+| Preference questions with a top-five hit | 28 / 30 | **29 / 30** |
 
-Kronos recovered **8 of 20 previous misses** and retained all 480 previous top-five hits. Preference questions accounted for five of those gains. Twelve questions still had no relevant result in the top five.
+The new version recovered 11 of 12 misses and lost none of the earlier hits. All 500 searches used the semantic model.
 
-We used 249 questions to develop the ranking and froze it before running the other 251. On those 251, top-five hits improved from **238 to 241 (96.0%)**. The headline includes both groups. We already knew the earlier overall baseline, so this is a regression evaluation on a public dataset.
+### Where the gain comes from
 
-### Why the ranking changed
+0.3.2rc1 searched only the user's side of each chat and ignored dates. The new version can use the AI's replies and the date of the question, which are part of the dataset. Turning them off shows what each one adds:
 
-A question like *Who fixed my car?* can match a parking permit on the word *car*. The previous search could stop there. Kronos now also looks for related wording such as *a mechanic repaired my automobile*. It combines both lists, giving extra weight to memories that rank well in both.
+| Setup | At least one in top five | Every one in top five |
+| --- | ---: | ---: |
+| Everything on | 499 / 500 | 468 / 500 |
+| Without dates | 497 / 500 | 467 / 500 |
+| Without AI replies | 493 / 500 | 467 / 500 |
+| Without either, the same input as 0.3.2rc1 | 490 / 500 | 466 / 500 |
+| 0.3.2rc1 | 488 / 500 | 440 / 500 |
 
-The previous run never invoked the semantic model. The new run used it on 497 questions. The change requires the optional model and can increase cold lookup costs. Exact title matches, phrase shortcuts and cached hits can still skip the model.
+### How far to trust it
+
+- We tuned the four scoring settings on 249 questions. The other 251 score 250 of 251, but we had seen 12 earlier misses, 10 of them from that half, and later traced three misses to fix faults in the search. No half is unseen.
+- We moved each question's supporting chats into a different person's history, a mix nobody had tuned on. The new version scored 499 of 500 and 0.3.2rc1 scored 489. The questions are the same, so this tests the surroundings, not new wording.
+- More chats make it harder. With three people's histories in one memory, about 140 chats per question, the new version scored 492 of 500 and 0.3.2rc1 scored 479.
+- The remaining miss is `06f04340`. We left it alone rather than add a rule for one question.
 
 ### Verify the results
 
@@ -241,9 +266,9 @@ python benchmark_longmem.py --data longmemeval_s_cleaned.json --model /path/to/m
 <details>
 <summary>Dataset, scoring, and reproducibility notes</summary>
 
-- The runner checks the dataset SHA-256. Each question gets a fresh database. The 500 histories contain 23,796 candidate sessions in total. Each session becomes one document of user turns. Direct fixture loading preserves duplicate and long documents. Gold IDs, answer labels and assistant messages stay outside the search index.
-- The [previous Kronos source](https://github.com/03x01/Kronos/tree/34913ef15bd9e1abc118877c1a094e95c3ff9897) and the current build used the same questions and session text. The earlier run had the model configured but did not trigger it. Omitting `--model` runs a text-only control.
-- The recorded run reused content-keyed MiniLM vectors computed locally with DirectML on Windows. The runner recomputes vectors and defaults to CPU. The optional `--directml` flag requires an isolated environment with `onnxruntime-directml` as the ONNX Runtime provider. Hardware and approximate search can change close rankings. These timings are unsuitable for latency comparisons.
+- The runner checks the dataset SHA-256. Each question gets a fresh database. The 500 histories contain 23,796 candidate sessions in total. Each session becomes one document of user turns. Direct fixture loading preserves duplicate and long documents. Gold IDs and answer labels stay outside the search index. The AI's replies go into the text index at a lower weight, unless you pass `--no-replies`. The clock is set to the date of the question, unless you pass `--no-dates`.
+- The 0.3.2rc1 column repeats its published rankings, which used the same questions and the user's side of each chat. Omitting `--model` runs a text-only control.
+- The recorded run computed every vector from scratch on the CPU, split into six parts. The finished release code, run again with vectors computed earlier with DirectML, returned the same five results in the same order on all 500 questions. The tables for other setups reused those earlier vectors. The optional `--directml` flag requires an isolated environment with `onnxruntime-directml` as the ONNX Runtime provider. Hardware can change close rankings. These timings are unsuitable for latency comparisons.
 - For each row in `rankings.csv`, the space-separated IDs in `gold` are the supporting sessions. The two top-five columns are in rank order. In `questions.csv`, a blank rank means no hit. The checker compares both files against `summary.csv`. The [official dataset](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) supplies the original labels.
 - MemPalace's [raw benchmark](https://github.com/MemPalace/mempalace/blob/main/benchmarks/BENCHMARKS.md) reports 96.6% using ChromaDB and MiniLM. We did not run their software for this comparison.
 
@@ -251,7 +276,7 @@ python benchmark_longmem.py --data longmemeval_s_cleaned.json --model /path/to/m
 
 ### Regression checks
 
-All 48 automated tests passed in the release candidate, including the two that need the semantic model. In a separate [project isolation test](benchmark_scale.py), Kronos ranked the correct record first on 1,024 of 1,024 initial lookups and all 1,024 repeats. There were no wrong-project results, and another connection saw all 64 edits. These are synthetic checks.
+All 60 automated tests passed, including the 4 that need the semantic model. In a separate [project isolation test](benchmark_scale.py), Kronos ranked the correct record first on 1,024 of 1,024 initial lookups and all 1,024 repeats. There were no wrong-project results, and another connection saw all 64 edits. These are synthetic checks.
 
 ### Concurrent edits
 
@@ -267,6 +292,6 @@ python benchmark_hybrid.py --model /path/to/minilm
 python benchmark_hybrid.py --model /path/to/minilm --unseen
 ```
 
-Set `KRONOS_TEST_MODEL` to the installed model directory to include real semantic tests. The hybrid benchmark prints pass number, query group, first-place hits, median and maximum latency in milliseconds, and missed positions. Pass zero includes startup. Pass one repeats the same queries. It also compares both index precisions against an exhaustive full-precision cosine calculation. The small query sets are regression examples. The separate paraphrase set was held back until after tuning.
+Set `KRONOS_TEST_MODEL` to the installed model directory to include real semantic tests. The hybrid benchmark prints pass number, query group, first-place hits, median and maximum latency in milliseconds, and missed positions. Pass zero includes startup. Pass one repeats the same queries. It also compares the one-byte vectors with full precision. The small query sets are regression examples. The separate paraphrase set was held back until after tuning.
 
 The smoke benchmark creates 80 synthetic records in a temporary database. Eight distinct queries repeat across ten projects. It measures top-one and top-five retrieval, scope leaks and median end-to-end query latency. This is a regression check, not a comparison against other products. Do not use this small fixture to infer performance at scale.

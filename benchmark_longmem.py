@@ -5,6 +5,7 @@ import re
 import statistics
 import tempfile
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 from kronos.store import Store
@@ -30,17 +31,31 @@ def entries(path):
             buf = buf[n:]
 
 
-def run(x, encoder):
+def moment(text):
+    """Parse the dataset's "2023/05/30 (Tue) 23:40"."""
+    return datetime.strptime(re.sub(r"\(\w+\) ", "", text), "%Y/%m/%d %H:%M")
+
+
+def run(x, encoder, *, replies=True, dates=True):
     docs = []
     mapping = {}
-    for i, (session, sid) in enumerate(
-        zip(x["haystack_sessions"], x["haystack_session_ids"], strict=True)
+    for i, (session, sid, day) in enumerate(
+        zip(
+            x["haystack_sessions"],
+            x["haystack_session_ids"],
+            x["haystack_dates"],
+            strict=True,
+        )
     ):
-        turns = [t["content"] for t in session if t["role"] == "user"]
-        if not turns:
+        said = {
+            role: "\n\n".join(t["content"] for t in session if t["role"] == role)
+            for role in ("user", "assistant")
+        }
+        if not said["user"]:
             continue
-        k = "drawer_%032x" % i
-        docs.append((k, "\n".join(turns)))
+        k = f"drawer_{i:032x}"
+        reply = said["assistant"] if replies else ""
+        docs.append((k, said["user"], reply, moment(day).isoformat(" ")))
         mapping[k] = sid
     with (
         tempfile.TemporaryDirectory() as td,
@@ -55,14 +70,19 @@ def run(x, encoder):
         with store.reader as db:
             db.execute("DROP INDEX no_duplicate")
             db.executemany(
-                "INSERT INTO memories(drawer_id,wing,room,content) VALUES (?,'test','facts',?)",
+                "INSERT INTO memories(drawer_id,wing,room,content,reply,created) VALUES (?,'test','facts',?,?,?)",
                 docs,
             )
+        if dates:
+            # "Ten days ago" counts back from the day the question was asked.
+            store.clock = lambda: moment(x["question_date"])
         out, err = store.run("recall " + x["question"], "test")
         assert not err, (x["question_id"], out)
         got = [
             mapping[k]
-            for k in re.findall(r"^test/facts (drawer_[0-9a-f]{32})$", out, re.M)
+            for k in re.findall(
+                r"^test/facts (drawer_[0-9a-f]{32})$", out, re.MULTILINE
+            )
         ]
         assert len(got) <= 5 and len(set(got)) == len(got)
         embedded = bool(store.vectors and store.vectors.indexes.items)
@@ -71,23 +91,24 @@ def run(x, encoder):
         x["question_id"],
         gold - set(mapping.values()),
     )
-    return dict(
-        id=x["question_id"],
-        category=x["question_type"],
-        sessions=len(docs),
-        top=got,
-        gold=sorted(gold),
-        embedding=embedded,
-        top1=bool(gold.intersection(got[:1])),
-        any5=bool(gold.intersection(got)),
-        all5=gold.issubset(got),
-        fraction=len(gold.intersection(got)) / len(gold),
-    )
+    return {
+        "id": x["question_id"],
+        "category": x["question_type"],
+        "input_mode": "user" + "+replies" * replies + "+dates" * dates,
+        "sessions": len(docs),
+        "top": got,
+        "gold": sorted(gold),
+        "embedding": embedded,
+        "top1": bool(gold.intersection(got[:1])),
+        "any5": bool(gold.intersection(got)),
+        "all5": gold.issubset(got),
+        "fraction": len(gold.intersection(got)) / len(gold),
+    }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Evaluate 500 LongMemEval-S questions using isolated user-turn sessions."
+        description="Evaluate 500 LongMemEval-S questions using one isolated store per question."
     )
     parser.add_argument(
         "--model",
@@ -95,6 +116,16 @@ if __name__ == "__main__":
     )
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--no-replies",
+        action="store_true",
+        help="Control: leave the assistant's side of each session out of the word search.",
+    )
+    parser.add_argument(
+        "--no-dates",
+        action="store_true",
+        help="Control: do not tell Kronos when the question was asked.",
+    )
     parser.add_argument(
         "--directml",
         action="store_true",
@@ -137,7 +168,9 @@ if __name__ == "__main__":
     rows = []
     with args.output.open("x", encoding="utf-8") as f:
         for x in entries(args.data):
-            r = run(x, encoder)
+            r = run(
+                x, encoder, replies=not args.no_replies, dates=not args.no_dates
+            )
             rows.append(r)
             print(json.dumps(r), file=f, flush=True)
             if len(rows) % 100 == 0:
