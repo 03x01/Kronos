@@ -2,7 +2,7 @@
 
 # Kronos · Shared memory for AI agents
 
-**Developed by sigh**  ·  `v0.3.1rc1`  ·  `Python 3.11+`  ·  `SQLite FTS5`  ·  `MCP over stdio`
+**Developed by sigh**  ·  `v0.3.2rc1`  ·  `Python 3.11+`  ·  `SQLite FTS5`  ·  `MCP over stdio`
 
 [Quick start](#quick-start) · [Accounts & panel](#multiple-users-and-applications) · [Connect agents](#connect-agents) · [Agent rules](AGENT_RULES.md) · [Benchmarks](#benchmarks) · **[Benchmark report](Kronos.pdf)**
 
@@ -28,7 +28,7 @@ The name comes from the towering Cronos in *God of War* and his mythological nam
 
 | Setup | Direct requirements | Measured disk footprint |
 | --- | --- | --- |
-| CLI from source | Python 3.11+ with SQLite FTS5 | **43.2 KiB** of package Python source plus **6.5 KiB** panel HTML |
+| CLI from source | Python 3.11+ with SQLite FTS5 | **50.0 KiB** of package Python source plus **6.5 KiB** panel HTML |
 | Local storage | Python's bundled `sqlite3` | **40 KiB** empty, **388 KiB** with 1,024 short sample facts |
 | MCP server | `mcp>=1.27,<2` | Depends on Python environment and installed dependencies |
 | Optional semantic search | `numpy>=1.26`, `onnxruntime>=1.20`, `tokenizers>=0.20`, `usearch>=2.19,<3` | **86.9 MiB** for MiniLM ONNX weights and tokenizer |
@@ -174,6 +174,30 @@ python -m kronos.server --db /path/to/shared.sqlite --model /path/to/minilm
 
 For an existing MCP entry append `"--model", "/path/to/minilm"` to its argument list. Without that option the codebook and text search still work. The initial semantic request builds an in-memory index of current memories in the requested scope. Repeated queries reuse it. A write triggers an ID comparison on the next semantic lookup, and only new IDs need encoding. Four scopes are kept per process. Restarting the process or evicting a scope requires rebuilding. Each session uses its own RAM. Only the vector components shrink from four bytes to one, not the entire index. Approximate lookup can miss results.
 
+## When it doesn't know
+
+A search always has a nearest result, even when nothing stored answers the question. Before 0.3.2rc1, asking for a dentist appointment could return five unrelated notes that read like an answer. Each recall now checks its results against the question, using the full text of each record.
+
+| Reply | When | What the agent sees |
+| --- | --- | --- |
+| Results only | The memories cover the question | Same as before, plus any key words that none of them mention |
+| `Not sure.` | Loosely related | The memories under a warning, with the missing words listed |
+| `Kronos has no memory about this.` | At most one key word matches, and the meaning is weak too | IDs of the nearest records, without their text |
+
+The last reply needs the optional semantic model. Text search alone cannot rule out a memory filed under other words, so it stops at `Not sure.`, or returns `No matching memories.` when no word matches.
+
+**Older notes.** When a newer current memory has the same title in the same room, the earlier one carries an `OLDER NOTE` line with the newer ID. `remember` and `teach` also point out an existing memory with that title, along with the `correct` command that replaces it. Nothing is marked as replaced automatically.
+
+This is a rule of thumb based on word overlap and cosine similarity, and the agent still has to read the text. We reran the 500 LongMemEval-S questions with the vectors cached from the recorded run. Retrieval did not change: 488 still had a supporting conversation in the top five. The wording was less certain:
+
+| Reply | 470 answerable questions | 30 questions with no answer in the history |
+| --- | ---: | ---: |
+| Results only | 248 | 11 |
+| `Not sure.` | 213 | 17 |
+| `Kronos has no memory about this.` | 9 | 2 |
+
+In all 9 wrong denials, a supporting conversation was among the IDs listed. The 30 ask for a detail missing from a subject the history does cover, which is where the check is weakest. It works best when nothing on the subject was ever stored.
+
 ## Benchmarks
 
 ### How much evidence did Kronos find?
@@ -227,11 +251,11 @@ python benchmark_longmem.py --data longmemeval_s_cleaned.json --model /path/to/m
 
 ### Regression checks
 
-All 36 automated tests passed in the release candidate. In a separate [project isolation test](benchmark_scale.py), Kronos ranked the correct record first on 1,024 of 1,024 initial lookups and all 1,024 repeats. There were no wrong-project results, and another connection saw all 64 edits. These are synthetic checks.
+All 48 automated tests passed in the release candidate, including the two that need the semantic model. In a separate [project isolation test](benchmark_scale.py), Kronos ranked the correct record first on 1,024 of 1,024 initial lookups and all 1,024 repeats. There were no wrong-project results, and another connection saw all 64 edits. These are synthetic checks.
 
 ### Concurrent edits
 
-Eight workers tried to revise one record. One edit succeeded, seven received conflicts, and the original stayed in history. This protects updates to a shared ID. Agents can still save conflicting statements under separate IDs.
+Eight workers tried to revise one record. One edit succeeded, seven received conflicts, and the original stayed in history. This protects updates to a shared ID. Agents can still save conflicting statements under separate IDs. If they share a title and a room, recall flags the older one.
 
 ## Tests
 
